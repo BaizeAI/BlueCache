@@ -1,0 +1,97 @@
+# NIXL DOCA DMA Proxy
+
+High-throughput, CPU-bypass data movement between Host GPU memory and BlueField DPU memory/storage, exposed as a NIXL backend plugin.
+
+This repository is the upstream home for:
+
+1. **`nixl-plugin/`** — The `DOCA_DMA_PROXY` NIXL backend plugin. It is contributed to the NIXL project via a patch script (and eventually a PR).
+2. **`dpu-agent/`** — The proxy service that runs on the BlueField DPU ARM cores.
+3. **`examples/`** — Reference applications, including an LMCache KV-cache offload scenario.
+4. **`docs/`** — Architecture and integration documentation.
+
+## Use Case: LMCache KV-Cache Offload
+
+One key application of this backend is **offloading LLM KV caches from GPU memory to DPU-attached storage** without Host CPU involvement. In an LMCache deployment:
+
+- The host LLM engine keeps hot KV tensors in GPU HBM.
+- When a cache tier needs to evict or persist tensors, LMCache uses NIXL with the `DOCA_DMA_PROXY` backend.
+- The plugin exports the GPU buffer via DOCA DMA and sends a control request to the DPU agent.
+- The DPU agent performs the actual DMA and writes data to local POSIX files or object storage via its own NIXL backends.
+
+This gives a fast, software-transparent offload path that leverages the DPU's ability to move data across the PCIe complex.
+
+## Repository Layout
+
+```text
+.
+├── common/              # Shared host-DPU wire protocol
+├── nixl-plugin/         # NIXL backend plugin source (patch into NIXL)
+├── dpu-agent/           # BlueField DPU proxy service
+├── examples/            # C++ example + LMCache reference architecture
+├── scripts/             # patch_nixl.sh, build helpers
+└── docs/                # Architecture and integration docs
+```
+
+## Quick Start
+
+### 1. Build the DPU Agent
+
+On the BlueField DPU:
+
+```bash
+# Ensure NIXL is installed (the DPU agent uses NIXL storage backends)
+export NIXL_ROOT=/opt/nvidia/nvda_nixl
+
+mkdir build && cd build
+cmake .. -DDOCA_DIR=/opt/mellanox/doca
+make -j$(nproc) dpu_dma_copy
+```
+
+Run the agent:
+
+```bash
+./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+```
+
+Use `-T` to switch from DOCA Comch to TCP control mode.
+
+### 2. Patch NIXL with the Plugin
+
+On the host (where you build NIXL):
+
+```bash
+./scripts/patch_nixl.sh /path/to/nixl/source
+
+cd /path/to/nixl/source
+meson setup build -Denable_plugins=DOCA_DMA_PROXY
+ninja -C build
+```
+
+The script copies `nixl-plugin/` into the NIXL source tree and patches the build files.
+
+### 3. Use the Backend from NIXL
+
+```cpp
+nixl_b_params_t params;
+params["host_pci"] = "0000:ba:00.0";
+params["gpu_id"]   = "0";
+
+nixlBackendInitParams init;
+init.localAgent = "host_agent";
+init.type = "DOCA_DMA_PROXY";
+init.customParams = &params;
+
+nixlBackendEngine *engine = new nixlDocaDmaProxyEngine(&init);
+```
+
+See `examples/cpp/` for a complete program and `docs/ARCHITECTURE.md` for design details.
+
+## Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Host plugin, DPU agent, control plane, and data plane design.
+- [`docs/LMCache_INTEGRATION.md`](docs/LMCache_INTEGRATION.md) — KV-cache offload reference architecture.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Build, test, and NIXL upstreaming workflow.
+
+## License
+
+Apache-2.0. See [`LICENSE`](LICENSE).
