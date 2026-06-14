@@ -90,6 +90,7 @@ See `examples/cpp/` for a complete program and `docs/ARCHITECTURE.md` for design
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Host plugin, DPU agent, control plane, and data plane design.
 - [`docs/LMCache_INTEGRATION.md`](docs/LMCache_INTEGRATION.md) — KV-cache offload reference architecture.
+- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Common build and runtime issues.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Build, test, and NIXL upstreaming workflow.
 
 ## License
