@@ -83,19 +83,26 @@ Use `-T` for TCP control mode, or omit it for DOCA Comch mode.
 
 ## Step 3: Patch LMCache
 
-The patch is generated against LMCache v0.4.3 (`release/doca-0.4.3` branch).
+The patch is generated from the LMCache `dev` branch against the `main` branch, which corresponds to the LMCache **v0.4.3** release.
 
 ```bash
 cd /path/to/LMCache
 
-# Verify you are on LMCache v0.4.3 or equivalent
+# Verify you are on LMCache v0.4.3 / main
 git log --oneline -1
 
 # Apply the integration patch
 patch -p1 < /path/to/nixl-doca-dma-proxy/examples/lmcache/lmcache_integration.patch
 ```
 
-If the patch fails due to upstream LMCache changes, review the rejected hunks (`*.rej`) and adjust manually.
+If you want to regenerate the patch yourself:
+
+```bash
+cd /path/to/LMCache
+git diff main dev > lmcache_integration.patch
+```
+
+If the patch fails due to upstream LMCache changes, review the rejected hunks (`*.rej`) and adjust manually. The patch is specifically against **v0.4.3**; newer LMCache versions may require manual adaptation.
 
 ## Step 4: Configure LMCache
 
