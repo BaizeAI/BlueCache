@@ -136,6 +136,40 @@ If built with `-Dstatic_plugins=DOCA_DMA_PROXY`, the plugin is linked into `libn
 
 ## DPU Agent Build
 
+### `Could not find nvcc, please set CUDAToolkit_ROOT`
+
+**Symptom**
+
+Configuring the top-level CMake project on a machine without CUDA (or on the DPU) fails with:
+
+```text
+CMake Error at /usr/share/cmake/Modules/FindCUDAToolkit.cmake:675 (message):
+  Could not find nvcc, please set CUDAToolkit_ROOT.
+Call Stack (most recent call first):
+  examples/cpp/CMakeLists.txt:8 (find_package)
+```
+
+**Cause**
+
+The C++ examples require CUDA Toolkit because they allocate GPU memory. By default `BUILD_EXAMPLES=ON`, and the old example CMakeLists required `CUDAToolkit` unconditionally.
+
+**Solution**
+
+The example CMakeLists now skips gracefully when CUDA is missing. To avoid the error entirely, disable examples:
+
+```bash
+cmake .. -DBUILD_EXAMPLES=OFF -DDOCA_DIR=/opt/mellanox/doca
+```
+
+Or, if building from the `dpu-agent/` directory directly (recommended for DPU builds):
+
+```bash
+cd dpu-agent
+mkdir build && cd build
+cmake .. -DDOCA_DIR=/opt/mellanox/doca
+make dpu_dma_copy
+```
+
 ### `NIXL installation not found`
 
 **Symptom**
