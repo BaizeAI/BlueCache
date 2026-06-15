@@ -74,6 +74,8 @@ ninja -C build
 
 The script copies `nixl-plugin/` into the NIXL source tree and patches the build files.
 
+> **Note**: This plugin has been verified against **NIXL v1.1.0**. Other NIXL versions may require API or build-system adjustments and have not been tested.
+
 ### 3. Use the Backend from NIXL
 
 ```cpp

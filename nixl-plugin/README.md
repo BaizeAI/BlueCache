@@ -38,6 +38,8 @@ meson setup build -Denable_plugins=DOCA_DMA_PROXY
 
 If DOCA is not found, the plugin is silently skipped (`required: false`).
 
+> **Note**: This plugin has been verified against **NIXL v1.1.0**. Other NIXL versions may require API or build-system adjustments and have not been tested.
+
 ## Runtime Parameters
 
 | Parameter | Type | Required | Default | Description |
