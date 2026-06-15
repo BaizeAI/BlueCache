@@ -5,10 +5,20 @@
 
 cmake_minimum_required(VERSION 3.18)
 
-find_package(CUDAToolkit REQUIRED)
-find_path(NIXL_INCLUDE_DIR NAMES nixl.h HINTS ${NIXL_ROOT}/include REQUIRED)
-find_library(NIXL_LIBRARY NAMES nixl HINTS ${NIXL_ROOT}/lib ${NIXL_ROOT}/lib64 ${NIXL_ROOT}/lib/x86_64-linux-gnu REQUIRED)
-find_library(NIXL_BUILD_LIBRARY NAMES nixl_build HINTS ${NIXL_ROOT}/lib ${NIXL_ROOT}/lib64 ${NIXL_ROOT}/lib/x86_64-linux-gnu REQUIRED)
+find_package(CUDAToolkit)
+if(NOT CUDAToolkit_FOUND)
+    message(STATUS "CUDA Toolkit not found; skipping C++ examples")
+    return()
+endif()
+
+find_path(NIXL_INCLUDE_DIR NAMES nixl.h HINTS ${NIXL_ROOT}/include)
+find_library(NIXL_LIBRARY NAMES nixl HINTS ${NIXL_ROOT}/lib ${NIXL_ROOT}/lib64 ${NIXL_ROOT}/lib/x86_64-linux-gnu)
+find_library(NIXL_BUILD_LIBRARY NAMES nixl_build HINTS ${NIXL_ROOT}/lib ${NIXL_ROOT}/lib64 ${NIXL_ROOT}/lib/x86_64-linux-gnu)
+
+if(NOT NIXL_INCLUDE_DIR OR NOT NIXL_LIBRARY OR NOT NIXL_BUILD_LIBRARY)
+    message(STATUS "NIXL not found; skipping C++ examples")
+    return()
+endif()
 
 include_directories(${NIXL_INCLUDE_DIR})
 
