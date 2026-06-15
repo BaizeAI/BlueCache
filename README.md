@@ -89,7 +89,24 @@ init.customParams = &params;
 nixlBackendEngine *engine = new nixlDocaDmaProxyEngine(&init);
 ```
 
-See [`examples/cpp/`](examples/cpp/) for a NIXL example and [`examples/standalone/`](examples/standalone/) for a standalone host test tool that does not require NIXL. Architecture details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+See [`examples/cpp/`](examples/cpp/) for a NIXL C++ example, [`examples/python/`](examples/python/) for a NIXL Python end-to-end test, and [`examples/standalone/`](examples/standalone/) for a standalone host test tool that does not require NIXL. Architecture details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+### 4. Quick Test with Python
+
+After the DPU agent and NIXL plugin are built:
+
+```bash
+# On DPU
+./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 2048 -q 64 -b posix -w 1 -s 64 -T
+
+# On Host
+export NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/plugins
+python3 examples/python/nixl_doca_dma_proxy_example.py \
+    -o push -p 0000:ba:00.0 -f /data/test_obj -s 64 -g 0 \
+    -d 10.75.70.125 -m tcp
+```
+
+See [`examples/python/README.md`](examples/python/README.md) for the full push/pull examples.
 
 ## Documentation
 
