@@ -13,8 +13,17 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-set(DOCA_DIR "/opt/mellanox/doca" CACHE PATH "Path to DOCA SDK installation")
-set(NIXL_ROOT "/opt/nvidia/nvda_nixl" CACHE PATH "Path to NIXL installation")
+if(DEFINED ENV{DOCA_DIR})
+    set(DOCA_DIR "$ENV{DOCA_DIR}" CACHE PATH "Path to DOCA SDK installation")
+else()
+    set(DOCA_DIR "/opt/mellanox/doca" CACHE PATH "Path to DOCA SDK installation")
+endif()
+
+if(DEFINED ENV{NIXL_ROOT})
+    set(NIXL_ROOT "$ENV{NIXL_ROOT}" CACHE PATH "Path to NIXL installation")
+else()
+    set(NIXL_ROOT "/opt/nvidia/nvda_nixl" CACHE PATH "Path to NIXL installation")
+endif()
 
 
 find_path(DOCA_INCLUDE_DIR
