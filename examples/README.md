@@ -2,6 +2,12 @@
 
 This directory contains reference material and standalone programs that show how to use the NIXL DOCA DMA Proxy backend.
 
+## `python/`
+
+A Python program using the NIXL Python API and PyTorch to perform batched GPU ↔ DPU transfers.
+
+See [`python/README.md`](python/README.md) for requirements and usage.
+
 ## `cpp/`
 
 A minimal C++ program that:

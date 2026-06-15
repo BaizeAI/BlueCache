@@ -29,6 +29,7 @@ This gives a fast, software-transparent offload path that leverages the DPU's ab
 ├── dpu-agent/           # BlueField DPU proxy service
 ├── examples/
 │   ├── cpp/             # NIXL C++ example
+│   ├── python/          # NIXL Python example
 │   ├── standalone/      # Standalone host test tool (no NIXL required)
 │   └── lmcache/         # KV-cache offload reference architecture
 ├── scripts/             # patch_nixl.sh, build helpers
