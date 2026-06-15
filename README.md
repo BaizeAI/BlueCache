@@ -11,14 +11,24 @@ This repository is the upstream home for:
 
 ## Use Case: LMCache KV-Cache Offload
 
-One key application of this backend is **offloading LLM KV caches from GPU memory to DPU-attached storage** without Host CPU involvement. In an LMCache deployment:
+One key application of this backend is **offloading LLM KV caches from GPU memory to DPU-attached storage** without Host CPU involvement.
 
-- The host LLM engine keeps hot KV tensors in GPU HBM.
-- When a cache tier needs to evict or persist tensors, LMCache uses NIXL with the `DOCA_DMA_PROXY` backend.
-- The plugin exports the GPU buffer via DOCA DMA and sends a control request to the DPU agent.
-- The DPU agent performs the actual DMA and writes data to local POSIX files or object storage via its own NIXL backends.
+In an LMCache + vLLM deployment:
 
-This gives a fast, software-transparent offload path that leverages the DPU's ability to move data across the PCIe complex.
+- vLLM keeps hot KV tensors in GPU HBM.
+- When the cache tier needs to evict or persist tensors, LMCache hands the GPU buffer to NIXL through the `DOCA_DMA_PROXY` backend.
+- The plugin exports the GPU buffer via DOCA DMA and sends a batched control request to the DPU agent.
+- The DPU agent imports the GPU mmap, runs DOCA DMA into its staging buffer, and writes data to local storage via its POSIX backend.
+- On a cache miss, the DPU agent reads the data back from storage and DMAs it directly into the GPU.
+
+This offloads both the data movement and storage I/O to the BlueField DPU, leaving the Host CPU and memory subsystem free for inference.
+
+The reference integration is provided under [`examples/lmcache/`](examples/lmcache/):
+
+- `lmcache_integration.patch` — Patches required on top of LMCache v0.4.3.
+- `lmcache-config.yaml` — Sample LMCache configuration for the `DOCA_DMA_PROXY` backend.
+
+See [`examples/lmcache/README.md`](examples/lmcache/README.md) for the full setup and tuning guide.
 
 ## Repository Layout
 

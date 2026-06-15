@@ -1,0 +1,47 @@
+
+# LMCache Configuration for DOCA_DMA_PROXY (GPU-DPU DMA Transfer)
+# This configuration enables direct GPU-to-DPU KV cache transfers via NVIDIA DOCA
+
+chunk_size: 256
+local_cpu: false
+max_local_cpu_size: 0
+remote_url: null
+
+# NIXL Storage Configuration for DOCA
+# These are top-level configurations for NIXL
+# 
+# IMPORTANT: nixl_buffer_size MUST be a multiple of chunk_size * kv_shape_bytes
+# For Qwen3-0.6B: chunk=256, shape=(28,2,256,8,128), bfloat16=2B
+#   -> align_bytes = 28*2*256*8*128*2 = 29,360,128 bytes (~28 MiB)
+#   -> 36 chunks = 1,056,964,608 bytes (~1008 MiB)
+# 
+# Formula: nixl_buffer_size = num_chunks * (num_layers * 2 * chunk_size * num_kv_heads * head_size * dtype_size)
+#
+nixl_buffer_size: ${LMCACHE_NIXL_BUFFER_SIZE}
+nixl_buffer_device: "cuda"    # Must be "cuda" for DOCA (GPU-DPU transfer)
+
+# Extra configuration (required for NIXL storage)
+extra_config:
+  # Enable NIXL storage backend
+  enable_nixl_storage: true
+  
+  # DOCA_DMA_PROXY backend for GPU-DPU transfers
+  nixl_backend: "DOCA_DMA_PROXY"
+  
+  # Pool size: number of concurrent transfers (adjust based on workload)
+  # Note: should be >= batch size for batched operations (test uses 4)
+  nixl_pool_size: 0
+  
+  # Backend-specific parameters
+  nixl_backend_params:
+    # BlueField DPU PCI address (host side)
+    host_pci: "${LMCACHE_HOST_PCI}"
+    
+    # DOCA service name
+    service_name: "gpu_dpu_dma_copy"
+    
+    # Control channel mode: "comch" (COMCH) or "tcp"
+    ctrl_mode: "tcp"
+    
+# Cache policy
+cache_policy: "LRU"

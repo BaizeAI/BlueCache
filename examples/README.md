@@ -63,4 +63,11 @@ Run it after the DPU agent is started:
 
 ## `lmcache/`
 
-See [`lmcache/README.md`](lmcache/README.md) for the KV-cache offload reference architecture.
+LMCache + vLLM reference integration for KV-cache offload.
+
+Contents:
+
+- `lmcache_integration.patch` — Patches required on top of LMCache v0.4.3.
+- `lmcache-config.yaml` — Sample configuration for the `DOCA_DMA_PROXY` backend.
+
+See [`lmcache/README.md`](lmcache/README.md) for the full setup, patch instructions, and tuning guide.

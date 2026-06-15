@@ -1,0 +1,1671 @@
+diff --git a/examples/config_nixl_doca.yaml b/examples/config_nixl_doca.yaml
+new file mode 100644
+index 0000000..da57b2d
+--- /dev/null
++++ b/examples/config_nixl_doca.yaml
+@@ -0,0 +1,60 @@
++# LMCache Configuration for DOCA_DMA_PROXY (GPU-DPU DMA Transfer)
++# This configuration enables direct GPU-to-DPU KV cache transfers via NVIDIA DOCA
++
++chunk_size: 256
++local_cpu: true
++max_local_cpu_size: 0.0
++remote_url: null
++save_decode_cache: false
++
++# NIXL Storage Configuration for DOCA
++# These are top-level configurations for NIXL
++nixl_buffer_size: 1073741824  # 4GB GPU buffer
++nixl_buffer_device: "cuda"    # Must be "cuda" for DOCA (GPU-DPU transfer)
++
++# Extra configuration (required for NIXL storage)
++extra_config:
++  # Enable NIXL storage backend
++  enable_nixl_storage: true
++  
++  # Path for temporary files (used by some backends, kept for compatibility)
++  nixl_path: "/tmp/lmcache"
++  
++  # DOCA_DMA_PROXY backend for GPU-DPU transfers
++  nixl_backend: "DOCA_DMA_PROXY"
++  
++  # Pool size: number of concurrent transfers (adjust based on workload)
++  # Note: should be >= batch size for batched operations (test uses 4)
++  nixl_pool_size: 8
++  
++  # Use direct I/O (not applicable for DOCA, kept for compatibility)
++  use_direct_io: false
++  
++  # Backend-specific parameters
++  nixl_backend_params:
++    # BlueField DPU PCI address (host side)
++    host_pci: "0000:1a:00.0"
++    
++    # GPU ID to use for DMA transfers
++    gpu_id: "0"
++    
++    # DOCA service name
++    service_name: "gpu_dpu_dma_copy"
++    
++    # Control channel mode: "comch" (COMCH) or "tcp"
++    ctrl_mode: "comch"
++    
++    # TCP control channel settings (only used if ctrl_mode is "tcp")
++    dpu_host: "192.168.100.1"  # DPU management IP
++    port: "8080"
++    
++    # DPU file system configuration
++    # Base path on DPU where KV cache files are stored
++    doca_dpu_base_path: "/tmp/lmcache"
++    
++    # DPU hostname for remote access (optional, for multi-DPU setups)
++    # If empty, uses local DPU on the same host
++    doca_dpu_hostname: ""
++
++# Cache policy
++cache_policy: "LRU"
+diff --git a/examples/test_nixl_doca.py b/examples/test_nixl_doca.py
+new file mode 100644
+index 0000000..9535535
+--- /dev/null
++++ b/examples/test_nixl_doca.py
+@@ -0,0 +1,540 @@
++#!/usr/bin/env python3
++"""
++Test script for LMCache with DOCA_DMA_PROXY NIXL backend.
++This demonstrates GPU-DPU DMA transfers for KV cache with actual data operations.
++
++Prerequisites:
++1. NVIDIA BlueField DPU with DOCA SDK installed
++2. NIXL library with DOCA_DMA_PROXY plugin
++3. DOCA service running on DPU
++4. CUDA-capable GPU with GPUDirect support
++
++Example usage:
++    python test_nixl_doca.py --config config_nixl_doca.yaml
++"""
++
++import argparse
++import asyncio
++import hashlib
++import math
++import time
++import torch
++from dataclasses import dataclass, field
++from typing import Optional
++
++from lmcache.v1.config import LMCacheEngineConfig
++from lmcache.v1.storage_backend.nixl_storage_backend import NixlStorageBackend
++from lmcache.v1.metadata import LMCacheMetadata
++from lmcache.utils import CacheEngineKey
++
++
++def create_test_key(chunk_hash: int, dtype: torch.dtype = torch.float16) -> CacheEngineKey:
++    """Create a test cache key using the real CacheEngineKey class."""
++    return CacheEngineKey(
++        model_name="test-model",
++        world_size=1,
++        worker_id=0,
++        chunk_hash=chunk_hash,
++        dtype=dtype,
++        request_configs={},
++    )
++
++
++def create_test_tensor(
++    shape: tuple,
++    dtype: torch.dtype,
++    device: str = "cuda",
++    fill_value: Optional[float] = None,
++) -> torch.Tensor:
++    """Create a test tensor with optional specific values."""
++    if fill_value is not None:
++        tensor = torch.full(shape, fill_value, dtype=dtype, device=device)
++    else:
++        # Create tensor with deterministic pattern based on shape
++        tensor = torch.randn(shape, dtype=dtype, device=device)
++    return tensor
++
++
++async def test_basic_transfer(backend, allocator, shape: tuple, dtype: torch.dtype):
++    """Test basic single-chunk write and read."""
++    print(f"\n=== Test: Basic Transfer ({shape}, {dtype}) ===")
++
++    # Create test key
++    key = create_test_key(chunk_hash=hashlib.md5(b"test_chunk_0").digest()[:8], dtype=dtype)
++
++    # Allocate GPU memory and create test data
++    print(f"  Allocating GPU memory...")
++    mem_obj = allocator.allocate([shape], [dtype])
++    if mem_obj is None:
++        print("  ERROR: Failed to allocate memory!")
++        return False
++    print(f"  [ALLOC] mem_obj addr={mem_obj.meta.address} ref_count={mem_obj.meta.ref_count}")
++
++    # Fill with test pattern
++    test_tensor = create_test_tensor(shape, dtype, device="cuda", fill_value=3.14159)
++    mem_obj.tensor.copy_(test_tensor)
++
++    print(f"  Writing to storage (GPU -> DPU)...")
++    print(f"  Available pool size before write: {backend.pool.get_num_available_descs()}")
++    start_time = time.time()
++    
++    # Check if mem_obj is valid
++    print(f"  Memory object address: {mem_obj.meta.address}")
++    print(f"  Memory object shape: {mem_obj.meta.shape}")
++    
++    # Use internal method to synchronously wait for completion
++    try:
++        import asyncio
++        # Since we're in an async function, just await directly
++        print(f"  Calling mem_to_storage...")
++        await backend.mem_to_storage([key], [mem_obj])
++        print(f"  mem_to_storage completed")
++    except Exception as e:
++        print(f"  ERROR during write: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++    
++    write_time = time.time() - start_time
++    print(f"  Write completed in {write_time:.3f}s")
++    print(f"  Available pool size after write: {backend.pool.get_num_available_descs()}")
++
++    # Verify key exists
++    exists = backend.contains(key)
++    print(f"  Key exists in storage: {exists}")
++    if not exists:
++        print("  ERROR: Key not found after write!")
++        return False
++
++    # Read back
++    print(f"  Reading from storage (DPU -> GPU)...")
++    start_time = time.time()
++    # Use await directly since we're in async function (avoid deadlock)
++    obj_list = await backend.storage_to_mem([key])
++    retrieved_obj = obj_list[0]
++    read_time = time.time() - start_time
++    print(f"  Read completed in {read_time:.3f}s")
++
++    if retrieved_obj is None:
++        print("  ERROR: Failed to retrieve object!")
++        return False
++
++    # Verify data
++    print(f"  Verifying data integrity...")
++    original_data = test_tensor.cpu()
++    retrieved_data = retrieved_obj.tensor.cpu()
++
++    if torch.allclose(original_data, retrieved_data, rtol=1e-3, atol=1e-5):
++        print(f"  ✓ Data verification PASSED")
++    else:
++        print(f"  ✗ Data verification FAILED!")
++        print(f"    Original sum: {original_data.sum().item():.4f}")
++        print(f"    Retrieved sum: {retrieved_data.sum().item():.4f}")
++        return False
++
++    # Cleanup
++    print(f"  [CLEANUP-BEFORE] mem_obj addr={mem_obj.meta.address} ref_count={mem_obj.meta.ref_count}")
++    print(f"  [CLEANUP-BEFORE] retrieved_obj addr={retrieved_obj.meta.address} ref_count={retrieved_obj.meta.ref_count}")
++    print(f"  Removing key from storage...")
++    backend.remove(key)
++    exists_after_remove = backend.contains(key)
++    print(f"  Key exists after remove: {exists_after_remove}")
++    # backend.mem_to_storage now calls ref_count_down internally
++    # mem_obj.ref_count_down()
++    retrieved_obj.ref_count_down()
++    print(f"  [CLEANUP-AFTER] retrieved_obj addr={retrieved_obj.meta.address} ref_count={retrieved_obj.meta.ref_count}")
++
++    print(f"  Transfer rates: Write={write_time:.3f}s, Read={read_time:.3f}s")
++    return True
++
++
++async def test_batched_transfer(backend, allocator, shape: tuple, dtype: torch.dtype, batch_size: int = 4):
++    """Test batched write and read."""
++    print(f"\n=== Test: Batched Transfer ({batch_size} chunks) ===")
++
++    keys = []
++    mem_objs = []
++
++    # Create batch of test data
++    print(f"  Creating {batch_size} test chunks...")
++    for i in range(batch_size):
++        key = create_test_key(
++            chunk_hash=hashlib.md5(f"batch_chunk_{i}".encode()).digest()[:8],
++            dtype=dtype,
++        )
++        mem_obj = allocator.allocate([shape], [dtype])
++        if mem_obj is None:
++            print(f"  ERROR: Failed to allocate memory for chunk {i}!")
++            return False
++        print(f"  [ALLOC-{i}] addr={mem_obj.meta.address} ref_count={mem_obj.meta.ref_count}")
++
++        # Unique pattern for each chunk
++        test_tensor = create_test_tensor(shape, dtype, device="cuda", fill_value=float(i + 1))
++        mem_obj.tensor.copy_(test_tensor)
++
++        keys.append(key)
++        mem_objs.append(mem_obj)
++
++    # Batch write
++    print(f"  Writing {batch_size} chunks (GPU -> DPU)...")
++    print(f"  Available pool size before write: {backend.pool.get_num_available_descs()}")
++    print(f"  Key dict size: {len(backend.key_dict)}")
++    start_time = time.time()
++    
++    try:
++        print(f"  Calling batch mem_to_storage...")
++        await backend.mem_to_storage(keys, mem_objs)
++        print(f"  Batch mem_to_storage completed")
++    except Exception as e:
++        print(f"  ERROR during batch write: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++    
++    write_time = time.time() - start_time
++    chunk_size_mb = math.prod(mem_objs[0].meta.shape) * mem_objs[0].meta.dtype.itemsize / 1024 / 1024
++    total_mb = chunk_size_mb * batch_size
++    print(f"  Available pool size after write: {backend.pool.get_num_available_descs()}")
++    print(f"  Key dict size after write: {len(backend.key_dict)}")
++    print(f"  Batch write completed in {write_time:.3f}s ({batch_size/write_time:.1f} chunks/s, {total_mb/write_time:.1f} MB/s)")
++
++    # Batch read
++    print(f"  Reading {batch_size} chunks (DPU -> GPU)...")
++    start_time = time.time()
++    retrieved_objs = await backend.storage_to_mem(keys)
++    read_time = time.time() - start_time
++    print(f"  Batch read completed in {read_time:.3f}s ({batch_size/read_time:.1f} chunks/s, {total_mb/read_time:.1f} MB/s)")
++
++    # Verify all chunks
++    print(f"  Verifying {batch_size} chunks...")
++    all_passed = True
++    for i, (key, retrieved) in enumerate(zip(keys, retrieved_objs)):
++        if retrieved is None:
++            print(f"  ✗ Chunk {i}: FAILED (None returned)")
++            all_passed = False
++            continue
++
++        expected = torch.full(shape, float(i + 1), dtype=dtype)
++        actual = retrieved.tensor.cpu()
++
++        if torch.allclose(expected, actual, rtol=1e-3, atol=1e-5):
++            print(f"  ✓ Chunk {i}: PASSED")
++        else:
++            print(f"  ✗ Chunk {i}: FAILED")
++            all_passed = False
++
++    # Cleanup
++    print(f"  [CLEANUP] mem_objs ref_counts: {[m.meta.ref_count for m in mem_objs]}")
++    print(f"  [CLEANUP] retrieved_objs ref_counts: {[r.meta.ref_count for r in retrieved_objs]}")
++    for key in keys:
++        backend.remove(key)
++    # backend.mem_to_storage now calls ref_count_down internally
++    # for m in mem_objs:
++    #     m.ref_count_down()
++    for r in retrieved_objs:
++        r.ref_count_down()
++
++    return all_passed
++
++
++async def test_batch_vs_single(backend, allocator, shape: tuple, dtype: torch.dtype, batch_size: int = 8):
++    """Compare batch transfer vs single transfer with same total data volume."""
++    print(f"\n=== Test: Batch vs Single Comparison ({batch_size} chunks) ===")
++
++    chunk_size_mb = math.prod(shape) * dtype.itemsize / 1024 / 1024
++    total_mb = chunk_size_mb * batch_size
++    print(f"  Chunk size: {chunk_size_mb:.2f} MB, Total: {total_mb:.2f} MB")
++
++    # --- Prepare data ---
++    keys = []
++    mem_objs = []
++    for i in range(batch_size):
++        key = create_test_key(
++            chunk_hash=hashlib.md5(f"cmp_chunk_{i}".encode()).digest()[:8],
++            dtype=dtype,
++        )
++        mem_obj = allocator.allocate([shape], [dtype])
++        test_tensor = create_test_tensor(shape, dtype, device="cuda", fill_value=float(i + 1))
++        mem_obj.tensor.copy_(test_tensor)
++        keys.append(key)
++        mem_objs.append(mem_obj)
++
++    # --- Single transfers ---
++    print(f"\n  [Single] Writing {batch_size} chunks one by one...")
++    single_write_time = 0.0
++    for i in range(batch_size):
++        start = time.time()
++        await backend.mem_to_storage([keys[i]], [mem_objs[i]])
++        single_write_time += time.time() - start
++    print(f"  [Single] Write total: {single_write_time:.3f}s ({total_mb/single_write_time:.1f} MB/s)")
++
++    print(f"  [Single] Reading {batch_size} chunks one by one...")
++    single_read_time = 0.0
++    for i in range(batch_size):
++        start = time.time()
++        await backend.storage_to_mem([keys[i]])
++        single_read_time += time.time() - start
++    print(f"  [Single] Read total: {single_read_time:.3f}s ({total_mb/single_read_time:.1f} MB/s)")
++
++    # Cleanup single writes
++    print(f"  [CLEANUP-SINGLE] mem_objs ref_counts: {[m.meta.ref_count for m in mem_objs]}")
++    for key in keys:
++        backend.remove(key)
++
++    # Re-allocate fresh mem_objs for batch write (old ones already freed by backend)
++    mem_objs = []
++    for i in range(batch_size):
++        mem_obj = allocator.allocate([shape], [dtype])
++        test_tensor = create_test_tensor(shape, dtype, device="cuda", fill_value=float(i + 1))
++        mem_obj.tensor.copy_(test_tensor)
++        mem_objs.append(mem_obj)
++
++    # --- Batch transfer ---
++    print(f"\n  [Batch] Writing {batch_size} chunks in one batch...")
++    start = time.time()
++    await backend.mem_to_storage(keys, mem_objs)
++    batch_write_time = time.time() - start
++    print(f"  [Batch] Write total: {batch_write_time:.3f}s ({total_mb/batch_write_time:.1f} MB/s)")
++
++    print(f"  [Batch] Reading {batch_size} chunks in one batch...")
++    start = time.time()
++    retrieved = await backend.storage_to_mem(keys)
++    batch_read_time = time.time() - start
++    print(f"  [Batch] Read total: {batch_read_time:.3f}s ({total_mb/batch_read_time:.1f} MB/s)")
++
++    # Verify batch read
++    all_passed = True
++    for i, obj in enumerate(retrieved):
++        if obj is None:
++            all_passed = False
++            continue
++        expected = torch.full(shape, float(i + 1), dtype=dtype)
++        if not torch.allclose(expected, obj.tensor.cpu(), rtol=1e-3, atol=1e-5):
++            all_passed = False
++
++    # Cleanup
++    print(f"  [CLEANUP] mem_objs ref_counts: {[m.meta.ref_count for m in mem_objs]}")
++    print(f"  [CLEANUP] retrieved ref_counts: {[r.meta.ref_count for r in retrieved]}")
++    for key in keys:
++        backend.remove(key)
++    # backend.mem_to_storage now calls ref_count_down internally
++    # for m in mem_objs:
++    #     m.ref_count_down()
++    for r in retrieved:
++        r.ref_count_down()
++
++    # Summary
++    print(f"\n  --- Comparison Summary ---")
++    print(f"  Write speedup: {single_write_time/batch_write_time:.2f}x")
++    print(f"  Read speedup:  {single_read_time/batch_read_time:.2f}x")
++    print(f"  Data verification: {'PASSED' if all_passed else 'FAILED'}")
++
++    return all_passed
++
++
++async def test_batch_scaling(backend, allocator, shape: tuple, dtype: torch.dtype):
++    """Test batch scaling from 1 to 33 chunks to exercise sub-batch splitting."""
++    print(f"\n=== Test: Batch Scaling (1, 4, 16, 32, 33 chunks) ===")
++
++    results = []
++    for batch_size in [1, 4, 16, 32, 33]:
++        # Ensure enough pool space
++        if backend.pool.get_num_available_descs() < batch_size:
++            print(f"  Skipping batch_size={batch_size} (insufficient pool space)")
++            continue
++
++        keys = []
++        mem_objs = []
++        for i in range(batch_size):
++            key = create_test_key(
++                chunk_hash=hashlib.md5(f"scale_{batch_size}_{i}".encode()).digest()[:8],
++                dtype=dtype,
++            )
++            mem_obj = allocator.allocate([shape], [dtype])
++            test_tensor = create_test_tensor(shape, dtype, device="cuda", fill_value=float(i + 1))
++            mem_obj.tensor.copy_(test_tensor)
++            keys.append(key)
++            mem_objs.append(mem_obj)
++
++        # Write
++        start = time.time()
++        await backend.mem_to_storage(keys, mem_objs)
++        write_time = time.time() - start
++
++        # Read
++        start = time.time()
++        retrieved = await backend.storage_to_mem(keys)
++        read_time = time.time() - start
++
++        # Verify
++        ok = all(
++            r is not None and torch.allclose(
++                torch.full(shape, float(i + 1), dtype=dtype),
++                r.tensor.cpu(), rtol=1e-3, atol=1e-5
++            )
++            for i, r in enumerate(retrieved)
++        )
++
++        chunk_size_mb = math.prod(shape) * dtype.itemsize / 1024 / 1024
++        total_mb = chunk_size_mb * batch_size
++        results.append((batch_size, write_time, read_time, ok))
++        print(f"  batch={batch_size:2d}: write={write_time:.3f}s, read={read_time:.3f}s, "
++              f"throughput={total_mb/write_time:.1f}/{total_mb/read_time:.1f} MB/s, verify={'OK' if ok else 'FAIL'}")
++
++        # Cleanup
++        print(f"  [CLEANUP] mem_objs ref_counts: {[m.meta.ref_count for m in mem_objs]}")
++        print(f"  [CLEANUP] retrieved ref_counts: {[r.meta.ref_count for r in retrieved]}")
++        for key in keys:
++            backend.remove(key)
++        # backend.mem_to_storage now calls ref_count_down internally
++        # for m in mem_objs:
++        #     m.ref_count_down()
++        for r in retrieved:
++            r.ref_count_down()
++
++    all_ok = all(r[3] for r in results)
++    return all_ok
++
++
++async def test_doca_transfer(config_path: str):
++    """Complete test suite for DOCA DMA transfer functionality."""
++
++    print("=" * 60)
++    print("LMCache DOCA_DMA_PROXY Backend Test")
++    print("=" * 60)
++
++    # Load configuration
++    print(f"\nLoading config from: {config_path}")
++    config = LMCacheEngineConfig.from_file(config_path)
++
++    # Create metadata (adjust based on your model)
++    kv_shape = (32, 2, 256, 8, 128)  # (layers, 2, tokens, heads, dim)
++    kv_dtype = torch.float16
++
++    metadata = LMCacheMetadata(
++        model_name="test-model",
++        world_size=1,
++        local_world_size=1,
++        worker_id=0,
++        local_worker_id=0,
++        kv_shape=kv_shape,
++        kv_dtype=kv_dtype,
++        use_mla=False,
++        chunk_size=256,
++    )
++
++    print(f"KV Shape: {kv_shape}")
++    print(f"KV Dtype: {kv_dtype}")
++
++    # Get event loop
++    loop = asyncio.get_event_loop()
++
++    # Create NIXL storage backend
++    print(f"\nInitializing NIXL storage backend...")
++    backend = NixlStorageBackend.CreateNixlStorageBackend(
++        config=config,
++        loop=loop,
++        metadata=metadata,
++    )
++
++    print(f"Backend created: {type(backend).__name__}")
++
++    # Verify backend type and show info
++    if hasattr(backend, "agent"):
++        print(f"  NIXL Agent: {backend.agent.agent_name}")
++        print(f"  Backend type: {backend.agent.backend}")
++
++    if hasattr(backend, "pool"):
++        pool = backend.pool
++        print(f"  Pool type: {type(pool).__name__}")
++        print(f"  Pool size: {pool.size}")
++
++        # For DOCA, show DPU paths
++        if hasattr(pool, "dpu_files"):
++            print(f"  DPU base path: {pool.dpu_base_path}")
++            print(f"  Sample DPU paths (first 3):")
++            for i in range(min(3, len(pool.dpu_files))):
++                print(f"    [{i}] {pool.dpu_files[i]}")
++
++    # Get memory allocator
++    allocator = backend.get_memory_allocator()
++    print(f"\nMemory Allocator: {type(allocator).__name__}")
++    print(f"  Buffer size: {allocator.buffer_size / 1024 / 1024:.1f} MB")
++    print(f"  Page size: {allocator.align_bytes / 1024:.1f} KB")
++
++    # Test parameters
++    test_shape = tuple(kv_shape)
++    test_dtype = kv_dtype
++
++    # Run tests
++    test_results = []
++
++    try:
++        # Test 1: Basic single transfer
++        result = await test_basic_transfer(backend, allocator, test_shape, test_dtype)
++        test_results.append(("Basic Transfer", result))
++
++        # Test 2: Batched transfer (small)
++        result = await test_batched_transfer(backend, allocator, test_shape, test_dtype, batch_size=4)
++        test_results.append(("Batched Transfer (4)", result))
++
++        # Test 3: Batch scaling (1, 4, 16, 32, 33)
++        result = await test_batch_scaling(backend, allocator, test_shape, test_dtype)
++        test_results.append(("Batch Scaling", result))
++
++        # Test 4: Batch vs Single comparison
++        result = await test_batch_vs_single(backend, allocator, test_shape, test_dtype, batch_size=8)
++        test_results.append(("Batch vs Single", result))
++
++    except Exception as e:
++        print(f"\nERROR during testing: {e}")
++        import traceback
++        traceback.print_exc()
++
++    # Summary
++    print("\n" + "=" * 60)
++    print("Test Summary")
++    print("=" * 60)
++    for test_name, result in test_results:
++        status = "✓ PASSED" if result else "✗ FAILED"
++        print(f"  {test_name}: {status}")
++
++    all_passed = all(r for _, r in test_results)
++    print(f"\nOverall: {'ALL TESTS PASSED' if all_passed else 'SOME TESTS FAILED'}")
++
++    # Cleanup
++    print(f"\nClosing backend...")
++    backend.close()
++    print("Backend closed successfully!")
++
++    return all_passed
++
++
++def main():
++    parser = argparse.ArgumentParser(description="Test LMCache DOCA_DMA_PROXY backend")
++    parser.add_argument(
++        "--config",
++        type=str,
++        default="config_nixl_doca.yaml",
++        help="Path to LMCache configuration file",
++    )
++    parser.add_argument(
++        "--verbose",
++        "-v",
++        action="store_true",
++        help="Enable verbose output",
++    )
++    args = parser.parse_args()
++
++    if args.verbose:
++        import logging
++
++        logging.getLogger("lmcache").setLevel(logging.DEBUG)
++
++    # Run test
++    success = asyncio.run(test_doca_transfer(args.config))
++    exit(0 if success else 1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/lmcache/integration/vllm/vllm_v1_adapter.py b/lmcache/integration/vllm/vllm_v1_adapter.py
+index 2e369a6..be41531 100644
+--- a/lmcache/integration/vllm/vllm_v1_adapter.py
++++ b/lmcache/integration/vllm/vllm_v1_adapter.py
+@@ -1127,8 +1127,23 @@ class LMCacheConnectorV1Impl:
+             assert isinstance(slot_mapping, torch.Tensor)
+             assert len(slot_mapping) == len(token_ids)
+ 
++            logger.info(
++                f"[LMCache-VLLM] wait_for_save req_id={request.req_id} "
++                f"num_tokens={len(token_ids)} "
++                f"slot_mapping_device={slot_mapping.device} "
++                f"slot_mapping_dtype={slot_mapping.dtype} "
++                f"slot_mapping_shape={slot_mapping.shape}"
++            )
++
+             # TODO: have a pre-allocated buffer to hold the slot_mappings
+-            slot_mapping = slot_mapping.to(self.device)
++            try:
++                slot_mapping = slot_mapping.to(self.device)
++            except Exception as e:
++                logger.error(
++                    f"[LMCache-VLLM] wait_for_save req_id={request.req_id} "
++                    f"slot_mapping.to({self.device}) failed: {e}"
++                )
++                raise
+ 
+             skip_leading_tokens = save_spec.skip_leading_tokens
+             # shared storage disaggregation will not have a disagg_spec passed in
+diff --git a/lmcache/v1/cache_engine.py b/lmcache/v1/cache_engine.py
+index 0554f1e..68767f6 100644
+--- a/lmcache/v1/cache_engine.py
++++ b/lmcache/v1/cache_engine.py
+@@ -884,11 +884,10 @@ class LMCacheEngine:
+         # retrieved: 256 tokens
+         if not self._is_passive():
+             logger.info(
+-                "[req_id=%s] rank=%s Retrieved %d out of %d required tokens "
++                "[req_id=%s] Retrieved %d out of %d required tokens "
+                 "(from %d total tokens). size: %.4f gb, "
+                 "cost %.4f ms, throughput: %.4f GB/s;",
+                 req_id,
+-                self.metadata.worker_id,
+                 retrieved_tokens,
+                 num_required_tokens,
+                 len(tokens),
+@@ -1142,17 +1141,6 @@ class LMCacheEngine:
+                             self.lookup_pins[lookup_id][location].extend(key_all_layers)
+                         res = end
+                         continue
+-                    logger.info(
+-                        "[LOOKUP-ENGINE] rank=%s layerwise miss at start=%d end=%d key=%s "
+-                        "hit_chunks=%d/%d block_mapping=%s",
+-                        self.metadata.worker_id,
+-                        start,
+-                        end,
+-                        key.to_string(),
+-                        hit_chunks,
+-                        self.num_layers,
+-                        block_mapping,
+-                    )
+                     return res
+             else:
+                 chunk_info_list = []
+@@ -1168,14 +1156,6 @@ class LMCacheEngine:
+                 hit_chunks, block_mapping = self.storage_manager.batched_contains(
+                     keys, search_range, pin
+                 )
+-                logger.info(
+-                    "[LOOKUP-ENGINE] rank=%s batched_contains result: "
+-                    "total_keys=%d hit_chunks=%d block_mapping=%s",
+-                    self.metadata.worker_id,
+-                    len(keys),
+-                    hit_chunks,
+-                    list(block_mapping.keys()) if block_mapping else None,
+-                )
+                 if pin and block_mapping:
+                     assert lookup_id is not None, (
+                         "lookup_id is required when pin is True"
+@@ -1185,22 +1165,9 @@ class LMCacheEngine:
+                     if idx < hit_chunks:
+                         res = end
+                         continue
+-                    logger.info(
+-                        "[LOOKUP-ENGINE] rank=%s prefix break at idx=%d start=%d end=%d key=%s",
+-                        self.metadata.worker_id,
+-                        idx,
+-                        start,
+-                        end,
+-                        key.to_string(),
+-                    )
+                     return res
+ 
+             # all tokens where found, return the maximal end
+-            logger.info(
+-                "[LOOKUP-ENGINE] rank=%s ALL HIT tokens=%d",
+-                self.metadata.worker_id,
+-                res,
+-            )
+             return res
+         finally:
+             self.stats_monitor.on_lookup_finished(lookup_stats, res)
+diff --git a/lmcache/v1/lookup_client/lmcache_lookup_client.py b/lmcache/v1/lookup_client/lmcache_lookup_client.py
+index f85ca5b..cdc4487 100644
+--- a/lmcache/v1/lookup_client/lmcache_lookup_client.py
++++ b/lmcache/v1/lookup_client/lmcache_lookup_client.py
+@@ -130,30 +130,16 @@ class LMCacheLookupClient(LookupClientInterface):
+ 
+         # Transport returns empty list on failure
+         if not responses:
+-            logger.warning(
+-                "[LOOKUP] lookup_id=%s no responses from transport (all ranks failed)",
+-                lookup_id,
+-            )
+             return 0
+ 
+         results = [int.from_bytes(resp, "big") for resp in responses]
+ 
+         assert len(results) == self.transport.world_size
+-        logger.info(
+-            "[LOOKUP] lookup_id=%s raw_results=%s world_size=%d min=%d",
+-            lookup_id,
+-            results,
+-            self.transport.world_size,
+-            min(results) if results else 0,
+-        )
+         if len(set(results)) > 1:
+             logger.warning(
+-                "[LOOKUP] lookup_id=%s results DIFFER across ranks: %s. "
+-                "Using min=%d. This often means some TP ranks failed to "
+-                "connect to storage backend or failed to store/retrieve.",
+-                lookup_id,
++                "Lookup results (number of hit tokens) "
++                "differ across (TP and PP) ranks: %s.",
+                 results,
+-                min(results),
+             )
+         # NOTE: it is possible that the number of hit
+         # tokens is different across (TP and PP) ranks,
+diff --git a/lmcache/v1/memory_management.py b/lmcache/v1/memory_management.py
+index 6c3e337..24341e1 100644
+--- a/lmcache/v1/memory_management.py
++++ b/lmcache/v1/memory_management.py
+@@ -553,15 +553,24 @@ class TensorMemoryObj(MemoryObj):
+     def ref_count_up(self):
+         with self.lock:
+             self.meta.ref_count += 1
++            logger.info(
++                f"[LMCache-MEM] ref_count_up addr={self.meta.address} "
++                f"new_ref_count={self.meta.ref_count}"
++            )
+ 
+     def ref_count_down(self):
+         with self.lock:
++            old_rc = self.meta.ref_count
+             self.meta.ref_count -= 1
++            logger.info(
++                f"[LMCache-MEM] ref_count_down addr={self.meta.address} "
++                f"old_rc={old_rc} new_rc={self.meta.ref_count}"
++            )
+             if self.meta.ref_count < 0:
+-                logger.warning(
+-                    f"Ref count of MemoryObj {self.meta.address}"
+-                    f"is negative: {self.meta.ref_count}."
+-                    "Double free occurred somewhere."
++                logger.error(
++                    f"[LMCache-MEM] Ref count of MemoryObj {self.meta.address} "
++                    f"is negative: {self.meta.ref_count}. "
++                    "Double free occurred somewhere. "
+                     "Setting ref count back to 0 as a hack but please find the bug."
+                 )
+                 self.meta.ref_count = 0
+@@ -1670,6 +1679,13 @@ class PagedTensorMemoryAllocator(MemoryAllocatorInterface):
+         self.stats_monitor.update_local_cache_usage(self.total_allocated_size)
+         self.stats_monitor.update_active_memory_objs_count(self.num_active_allocations)
+ 
++        logger.info(
++            f"[LMCache-MEM] ALLOCATE addr={free_block.meta.address} "
++            f"ref_count={free_block.meta.ref_count} "
++            f"free_blocks_remaining={len(self.free_blocks)} "
++            f"active_allocations={self.num_active_allocations}"
++        )
++
+         # Allocate the block
+         return free_block
+ 
+@@ -1737,6 +1753,12 @@ class PagedTensorMemoryAllocator(MemoryAllocatorInterface):
+ 
+         self.free_blocks.append(memory_obj)
+ 
++        logger.info(
++            f"[LMCache-MEM] FREE addr={memory_obj.meta.address} "
++            f"free_blocks_total={len(self.free_blocks)} "
++            f"active_allocations={self.num_active_allocations - 1}"
++        )
++
+         # memory_obj.invalidate()
+ 
+         # TODO (Jiayi): need a flag to drop these debug ops
+diff --git a/lmcache/v1/storage_backend/nixl_storage_backend.py b/lmcache/v1/storage_backend/nixl_storage_backend.py
+index a7c4055..a32c988 100644
+--- a/lmcache/v1/storage_backend/nixl_storage_backend.py
++++ b/lmcache/v1/storage_backend/nixl_storage_backend.py
+@@ -71,7 +71,7 @@ class NixlStorageConfig:
+     @staticmethod
+     def validate_nixl_backend(dynamic_storage: bool, backend: str, device: str):
+         if dynamic_storage:  # For now only supports OBJ backend
+-            if backend in ("OBJ", "DOCA_DMA_PROXY"):
++            if backend in ("OBJ",):
+                 return device == "cpu" or device == "cuda"
+             else:
+                 return False
+@@ -80,6 +80,9 @@ class NixlStorageConfig:
+                 return device == "cpu" or device == "cuda"
+             elif backend in ("POSIX", "HF3FS"):
+                 return device == "cpu"
++            elif backend == "DOCA_DMA_PROXY":
++                # DOCA requires CUDA (GPU-DPU DMA transfer)
++                return device == "cuda"
+             else:
+                 return False
+ 
+@@ -203,6 +206,38 @@ class NixlObjectPool(NixlDescPool):
+         pass
+ 
+ 
++class NixlDocaFilePool(NixlDescPool):
++    """
++    [NIXL-POOL] DOCA_DMA_PROXY file pool - manages DPU-side file paths.
++    Unlike NixlFilePool, this doesn't create local files on the host.
++    Instead, it generates DPU file paths that are registered with NIXL
++    for GPU-to-DPU DMA transfers.
++    """
++
++    def __init__(self, size: int, dpu_base_path: str, dpu_hostname: str = ""):
++        super().__init__(size)
++        self.dpu_base_path = dpu_base_path
++        self.dpu_hostname = dpu_hostname
++        self.dpu_files: List[str] = []
++
++        # Pre-generate DPU file paths (no local files created on host)
++        for i in reversed(range(size)):
++            filename = f"obj_{i}_{uuid.uuid4().hex[0:4]}.bin"
++            # Format: doca://hostname/path or just /path for local DPU
++            if dpu_hostname:
++                dpu_path = f"doca://{dpu_hostname}{dpu_base_path}/{filename}"
++            else:
++                dpu_path = f"{dpu_base_path}/{filename}"
++            self.dpu_files.append(dpu_path)
++
++    def get_dpu_path(self, index: int) -> str:
++        """Get the DPU file path for a given pool index."""
++        return self.dpu_files[index]
++
++    def close(self):
++        pass
++
++
+ class SetPresenceCache:
+     """Default presence cache using a thread-safe Python set."""
+ 
+@@ -235,6 +270,8 @@ class NixlKeyMetadata:
+     dtype: Optional[torch.dtype] = None
+     fmt: Optional[MemoryFormat] = None
+     pin_count: int = 0
++    # DOCA_DMA_PROXY specific: store DPU file path for transfers
++    dpu_path: Optional[str] = None
+ 
+     def pin(self) -> bool:
+         self.pin_count += 1
+@@ -275,13 +312,6 @@ class NixlStorageAgent(ABC):
+ 
+         self.backend = backend
+         self.agent_name = "NixlAgent_" + str(uuid.uuid4())
+-        logger.info(
+-            "[NIXL-INIT] Creating NixlStorageAgent: agent_name=%s backend=%s device=%s backend_params=%s",
+-            self.agent_name,
+-            backend,
+-            device,
+-            backend_params,
+-        )
+         nixl_conf = NixlAgentConfig(backends=[])
+         self.nixl_agent = NixlAgent(self.agent_name, nixl_conf)
+ 
+@@ -296,45 +326,49 @@ class NixlStorageAgent(ABC):
+                 device_id,
+             )
+ 
+-        try:
+-            self.nixl_agent.create_backend(backend, effective_backend_params)
+-            logger.info(
+-                "[NIXL-INIT] NIXL backend created successfully: agent=%s backend=%s",
+-                self.agent_name,
+-                backend,
+-            )
+-        except Exception as e:
+-            logger.error(
+-                "[NIXL-INIT] FAILED to create NIXL backend: agent=%s backend=%s error=%s",
+-                self.agent_name,
+-                backend,
+-                e,
+-            )
+-            raise
++        self.nixl_agent.create_backend(backend, effective_backend_params)
+         self.init_mem_handlers(device, buffer_ptr, buffer_size, page_size, device_id)
+ 
+     def init_mem_handlers(self, device, buffer_ptr, buffer_size, page_size, device_id):
+-        # Break the registration into page size chunks to ensure the maximum
+-        # buffer size of the underlying plugin is not exceeded
+-        reg_list = [
+-            (base_addr, page_size, device_id, "")
+-            for base_addr in range(buffer_ptr, buffer_ptr + buffer_size, page_size)
+-        ]
+-        xfer_desc = [
+-            (base_addr, page_size, device_id)
+-            for base_addr in range(buffer_ptr, buffer_ptr + buffer_size, page_size)
+-        ]
++        logger.info(f"[DOCA-DBG] init_mem_handlers: device={device}, buffer_ptr=0x{buffer_ptr:x}, buffer_size={buffer_size}, page_size={page_size}, device_id={device_id}")
++        
++        if self.backend == "DOCA_DMA_PROXY":
++            # For DOCA, register the entire buffer as a single contiguous region
++            # so that all chunks share a single export descriptor, enabling batch transfers.
++            reg_list = [(buffer_ptr, buffer_size, device_id, "")]
++            xfer_desc = [
++                (base_addr, page_size, device_id)
++                for base_addr in range(buffer_ptr, buffer_ptr + buffer_size, page_size)
++            ]
++            logger.info(f"[DOCA-DBG] Registering single contiguous {device} buffer (size={buffer_size}) for DOCA")
++        else:
++            reg_list = [
++                (base_addr, page_size, device_id, "")
++                for base_addr in range(buffer_ptr, buffer_ptr + buffer_size, page_size)
++            ]
++            xfer_desc = [
++                (base_addr, page_size, device_id)
++                for base_addr in range(buffer_ptr, buffer_ptr + buffer_size, page_size)
++            ]
++            logger.info(f"[DOCA-DBG] Registering {len(reg_list)} {device} memory chunks")
+ 
+         if device == "cpu":
+             mem_type = "DRAM"
+         else:
+             mem_type = "VRAM"
+ 
+-        reg_descs = self.nixl_agent.register_memory(reg_list, mem_type=mem_type)
++        try:
++            reg_descs = self.nixl_agent.register_memory(reg_list, mem_type=mem_type)
++            logger.info(f"[DOCA-DBG] {mem_type} register_memory succeeded")
++        except Exception as e:
++            logger.error(f"[DOCA-DBG] {mem_type} register_memory failed: {e}")
++            raise
++            
+         xfer_descs = self.nixl_agent.get_xfer_descs(xfer_desc, mem_type=mem_type)
+         xfer_handler = self.nixl_agent.prep_xfer_dlist(
+             "", xfer_descs, mem_type=mem_type
+         )
++        logger.info(f"[DOCA-DBG] mem_xfer_handler created")
+ 
+         self.mem_reg_descs = reg_descs
+         self.mem_xfer_handler = xfer_handler
+@@ -344,7 +378,7 @@ class NixlStorageAgent(ABC):
+         if not device.startswith("cuda"):
+             return 0
+         return torch.cuda.current_device()
+- 	 
++
+     def get_mem_to_storage_handle(
+         self, mem_indices, storage_xfer_handler, storage_indices
+     ) -> NixlXferHandle:
+@@ -369,13 +403,23 @@ class NixlStorageAgent(ABC):
+ 
+     def post_blocking(self, handle: NixlXferHandle):
+         state = self.nixl_agent.transfer(handle)
++        logger.info(f"[DOCA-DBG] Transfer initial state: {state}")
+ 
++        loop_count = 0
+         while state != "DONE" and state != "ERR":
+             try:
+                 state = self.nixl_agent.check_xfer_state(handle)
+-            except nixlBind.nixlBackendError:
++                loop_count += 1
++                if loop_count % 1000 == 0:
++                    logger.warning(
++                        f"[DOCA-DBG] Transfer still in progress, state={state}, "
++                        f"loops={loop_count}"
++                    )
++            except nixlBind.nixlBackendError as e:
++                logger.error(f"[DOCA-DBG] nixlBackendError: {e}")
+                 raise
+ 
++        logger.info(f"[DOCA-DBG] Transfer final state: {state} after {loop_count} loops")
+         if state == "ERR":
+             raise RuntimeError("NIXL transfer failed")
+ 
+@@ -409,6 +453,8 @@ class NixlStaticStorageAgent(NixlStorageAgent):
+             self.init_storage_handlers_file(page_size, pool.fds)
+         elif isinstance(pool, NixlObjectPool):
+             self.init_storage_handlers_object(page_size, pool.keys)
++        elif isinstance(pool, NixlDocaFilePool):
++            self.init_storage_handlers_doca(page_size, pool)
+         else:
+             raise TypeError(f"Unsupported pool type: {type(pool).__name__}")
+ 
+@@ -428,6 +474,46 @@ class NixlStaticStorageAgent(NixlStorageAgent):
+         self.storage_xfer_descs = xfer_descs
+         self.storage_xfer_handler = xfer_handler
+ 
++    def init_storage_handlers_doca(self, page_size, pool: NixlDocaFilePool):
++        """
++        [NIXL-DOCA] Initialize storage handlers for DOCA_DMA_PROXY backend.
++        Unlike POSIX/GDS, DOCA uses DPU file paths instead of local FDs.
++        
++        For DOCA DMA proxy:
++        - FILE registration uses size=0 to support PULL_INFO on read
++        - xfer_desc uses actual page_size for write operations
++        """
++        logger.info(f"[DOCA-DBG] init_storage_handlers_doca: page_size={page_size}, pool_size={pool.size}")
++        
++        reg_list = []
++        xfer_desc = []
++        # Use index as device_id for xfer_desc, DPU path in meta_info for reg_list
++        for i in range(pool.size):
++            dpu_path = pool.get_dpu_path(i)
++            # reg_list format: (offset, length, dev_id, meta_info)
++            # Use actual page_size for both registration and xfer desc
++            reg_list.append((0, page_size, i, dpu_path))
++            # xfer_desc format: (offset, length, dev_id)
++            xfer_desc.append((0, page_size, i))
++
++        logger.info(f"[DOCA-DBG] Registering {len(reg_list)} DPU files with NIXL (size={page_size})...")
++        try:
++            reg_descs = self.nixl_agent.register_memory(reg_list, mem_type="FILE")
++            logger.info(f"[DOCA-DBG] register_memory succeeded: {reg_descs}")
++        except Exception as e:
++            logger.error(f"[DOCA-DBG] register_memory failed: {e}")
++            raise
++            
++        xfer_descs = self.nixl_agent.get_xfer_descs(xfer_desc, mem_type="FILE")
++        xfer_handler = self.nixl_agent.prep_xfer_dlist(
++            self.agent_name, xfer_desc, mem_type="FILE"
++        )
++        logger.info(f"[DOCA-DBG] xfer_handler created: {xfer_handler}")
++
++        self.storage_reg_descs = reg_descs
++        self.storage_xfer_descs = xfer_descs
++        self.storage_xfer_handler = xfer_handler
++
+     def init_storage_handlers_object(self, page_size, keys):
+         reg_list = []
+         xfer_desc = []
+@@ -462,18 +548,6 @@ class NixlStaticStorageAgent(NixlStorageAgent):
+ 
+ 
+ class NixlDynamicStorageAgent(NixlStorageAgent):
+-    """
+-    Dynamic storage agent for NIXL OBJ/DOCA_DMA_PROXY backends.
+-
+-    Workaround for NIXL populate bug with frequent register/deregister:
+-    - Uses globally unique device_id per registration to avoid base conflicts
+-    - Skips deregister_memory to prevent stale desc accumulation in NIXL base
+-    - Descs are cleaned up only at process exit via close()
+-    """
+-
+-    _global_dev_id: int = 0
+-    _global_dev_id_lock: threading.Lock = threading.Lock()
+-
+     def __init__(
+         self,
+         allocator: PagedTensorMemoryAllocator,
+@@ -485,29 +559,17 @@ class NixlDynamicStorageAgent(NixlStorageAgent):
+ 
+         if backend == "OBJ":
+             self.mem_type = "OBJ"
+-        elif backend == "DOCA_DMA_PROXY":
+-            self.mem_type = "OBJ"
+         else:
+             # Already validated in validate_nixl_backend
+             raise ValueError(f"unexpected backend: {backend}")
+ 
+     def create_batched_storage_handler(self, descs: list[NixlDesc], page_size: int):
+-        """
+-        Register a batch of storage descriptors with globally unique device IDs.
+-
+-        Each call allocates a monotonically increasing range of device IDs to
+-        ensure that NIXL populate() never matches a stale desc in base.
+-        """
+-        with NixlDynamicStorageAgent._global_dev_id_lock:
+-            start_id = NixlDynamicStorageAgent._global_dev_id
+-            NixlDynamicStorageAgent._global_dev_id += len(descs)
+-
+         reg_list = []
+         xfer_desc = []
++
+         for i in range(len(descs)):
+-            dev_id = start_id + i
+-            reg_list.append((0, page_size, dev_id, descs[i].meta_info))
+-            xfer_desc.append((0, page_size, dev_id))
++            reg_list.append((0, page_size, descs[i].device_id, descs[i].meta_info))
++            xfer_desc.append((0, page_size, descs[i].device_id))
+ 
+         reg_descs = self.nixl_agent.register_memory(reg_list, self.mem_type)
+         xfer_descs = self.nixl_agent.get_xfer_descs(xfer_desc, self.mem_type)
+@@ -522,19 +584,9 @@ class NixlDynamicStorageAgent(NixlStorageAgent):
+         return state
+ 
+     def release_storage_handler(self, reg_descs, xfer_handler):
+-        """
+-        Release the xfer dlist handle.
+-
+-        NOTE: We intentionally skip deregister_memory here to work around a
+-        NIXL bug where deregisterMem does not reliably remove descs from the
+-        internal 'base' catalog.  If descs are left behind, subsequent
+-        populate() calls may return a stale metadata pointer (use-after-free).
+-        The globally unique device_id workaround in create_batched_storage_handler
+-        ensures populate() always finds the correct desc even if old entries
+-        remain in base.
+-        """
++        """Release storage handler resources"""
+         self.nixl_agent.release_dlist_handle(xfer_handler)
+-        # Intentionally not calling deregister_memory(reg_descs)
++        self.nixl_agent.deregister_memory(reg_descs)
+ 
+     def nixl_desc_exists(self, meta_info: str) -> bool:
+         reg_list = [(0, 0, 0, meta_info)]
+@@ -543,22 +595,11 @@ class NixlDynamicStorageAgent(NixlStorageAgent):
+                 reg_list, self.backend, mem_type=self.mem_type
+             )
+             # nixl api query_memory returns a list of nixlRegDesc
+-            exists = resp[0] is not None
+-            logger.debug(
+-                "[NIXL-QUERY] agent=%s meta_info=%s exists=%s resp=%s",
+-                getattr(self, "agent_name", "unknown"),
+-                meta_info,
+-                exists,
+-                resp,
+-            )
+-            return exists
++            if resp[0] is None:
++                return False
++            return True
+         except Exception as exc:
+-            logger.warning(
+-                "[NIXL-QUERY] agent=%s meta_info=%s query FAILED: %s",
+-                getattr(self, "agent_name", "unknown"),
+-                meta_info,
+-                exc,
+-            )
++            logger.warning(f"NIXL Desc {meta_info} query failed: {exc}")
+             return False
+ 
+     def close(self):
+@@ -751,6 +792,7 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+             nixl_config.pool_size,
+             nixl_config.path,
+             nixl_config.use_direct_io,
++            nixl_config.backend_params,
+         )
+         assert self.pool is not None
+ 
+@@ -763,16 +805,29 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+         )
+ 
+     @staticmethod
+-    def createPool(backend: str, size: int, path: str, use_direct_io: bool):
++    def createPool(
++        backend: str, size: int, path: str, use_direct_io: bool, backend_params: dict = None
++    ):
+         if backend in ("GDS", "GDS_MT", "POSIX", "HF3FS"):
+             return NixlFilePool(size, path, use_direct_io)
+         elif backend in ("OBJ"):
+             return NixlObjectPool(size)
++        elif backend == "DOCA_DMA_PROXY":
++            # DOCA uses DPU-side files, not local files
++            # Get DPU configuration from backend_params
++            backend_params = backend_params or {}
++            dpu_base_path = backend_params.get("doca_dpu_base_path", "/tmp/lmcache")
++            dpu_hostname = backend_params.get("doca_dpu_hostname", "")
++            return NixlDocaFilePool(size, dpu_base_path, dpu_hostname)
+         else:
+             raise ValueError(f"Unsupported NIXL backend: {backend}")
+ 
+     def add_key_to_dict(
+-        self, key: CacheEngineKey, obj: MemoryObjMetadata, index: int
++        self,
++        key: CacheEngineKey,
++        obj: MemoryObjMetadata,
++        index: int,
++        dpu_path: Optional[str] = None,
+     ) -> None:
+         with self.key_lock:
+             assert key not in self.key_dict
+@@ -781,49 +836,72 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+                 dtype=obj.dtype,
+                 fmt=obj.fmt,
+                 index=index,
++                dpu_path=dpu_path,
+             )
+             self.cache_policy.update_on_put(key)
+ 
+     async def mem_to_storage(
+         self, keys: Sequence[CacheEngineKey], mem_objs: List[MemoryObj]
+     ) -> None:
+-        logger.info(
+-            "[NIXL-PUT-STATIC] START mem_to_storage keys=%s",
+-            [k.to_string() for k in keys],
+-        )
++        logger.info(f"[DOCA-DBG] mem_to_storage called with {len(keys)} keys")
++        
+         mem_indices = [mem_obj.meta.address for mem_obj in mem_objs]
++        logger.info(f"[DOCA-DBG] mem_indices: {mem_indices}")
+ 
+         storage_indices = []
+-        for i in range(len(keys)):
+-            index = self.pool.pop()
+-            storage_indices.append(index)
+-            self.add_key_to_dict(keys[i], mem_objs[i].meta, index)
+-            logger.info(
+-                "[NIXL-PUT-STATIC] key=%s -> pool_index=%d",
+-                keys[i].to_string(),
+-                index,
+-            )
+-
+-        handle = self.agent.get_mem_to_storage_handle(mem_indices, storage_indices)
++        added_keys = []
+         try:
+-            self.agent.post_blocking(handle)
+-            logger.info(
+-                "[NIXL-PUT-STATIC] transfer SUCCESS keys=%s",
+-                [k.to_string() for k in keys],
+-            )
++            for i in range(len(keys)):
++                logger.info(f"[DOCA-DBG] Popping pool for key {i}")
++                index = self.pool.pop()
++                logger.info(f"[DOCA-DBG] Got index {index}")
++                storage_indices.append(index)
++
++                # For DOCA backend, store DPU path in metadata
++                if isinstance(self.pool, NixlDocaFilePool):
++                    dpu_path = self.pool.get_dpu_path(index)
++                    logger.info(f"[DOCA-DBG] DPU path for index {index}: {dpu_path}")
++                    self.add_key_to_dict(keys[i], mem_objs[i].meta, index, dpu_path)
++                else:
++                    self.add_key_to_dict(keys[i], mem_objs[i].meta, index)
++                added_keys.append(keys[i])
++
++            logger.info(f"[DOCA-DBG] Getting xfer handle...")
++            
++            # Unified batch transfer for all backends (including DOCA)
++            handle = self.agent.get_mem_to_storage_handle(mem_indices, storage_indices)
++            logger.info(f"[DOCA-DBG] Got handle: {handle}")
++            logger.info(f"[DOCA-DBG] Starting post_blocking transfer...")
++            try:
++                self.agent.post_blocking(handle)
++                logger.info(f"[DOCA-DBG] Transfer completed")
++            finally:
++                logger.info(f"[DOCA-DBG] Releasing handle...")
++                self.agent.release_handle(handle)
++                logger.info(f"[DOCA-DBG] Handle released")
++
+         except Exception as e:
+-            logger.error(
+-                "[NIXL-PUT-STATIC] transfer FAILED keys=%s error=%s",
+-                [k.to_string() for k in keys],
+-                e,
+-            )
++            logger.error(f"[DOCA-DBG] Transfer failed: {e}. Rolling back {len(added_keys)} keys and {len(storage_indices)} indices")
++            # Rollback: remove keys from dict and return indices to pool
++            for key in added_keys:
++                with self.key_lock:
++                    self.key_dict.pop(key, None)
++            for index in storage_indices:
++                self.pool.push(index)
+             raise
+-        finally:
+-            self.agent.release_handle(handle)
+ 
++        logger.info(f"[DOCA-DBG] Releasing {len(mem_objs)} mem_objs ref_count...")
++        for i, mem_obj in enumerate(mem_objs):
++            rc = mem_obj.get_ref_count()
++            logger.info(f"[DOCA-DBG] mem_obj[{i}] addr={mem_obj.meta.address} ref_count_before={rc}")
++            mem_obj.ref_count_down()
++            rc = mem_obj.get_ref_count()
++            logger.info(f"[DOCA-DBG] mem_obj[{i}] addr={mem_obj.meta.address} ref_count_after={rc}")
++        logger.info(f"[DOCA-DBG] Updating progress_set...")
+         for key in keys:
+             with self.progress_lock:
+                 self.progress_set.discard(key)
++        logger.info(f"[DOCA-DBG] mem_to_storage completed")
+ 
+     def _collect_metadata_with_lock(
+         self, keys: list[CacheEngineKey]
+@@ -851,9 +929,12 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+         obj_list: list[Optional[MemoryObj]] = []
+         mem_indices = []
+         storage_indices = []
++        is_doca = isinstance(self.pool, NixlDocaFilePool)
++
++        logger.info(f"[DOCA-DBG] _nixl_transfer_async: {len(metadata_list)} keys, DOCA={is_doca}")
+ 
+         # Memory allocation outside lock
+-        for metadata in metadata_list:
++        for i, metadata in enumerate(metadata_list):
+             if metadata is None:
+                 obj_list.append(None)
+                 continue
+@@ -863,23 +944,43 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+             fmt = metadata.fmt
+             assert dtype is not None
+             assert shape is not None
+-            assert fmt is not None
++            if fmt is None:
++                fmt = MemoryFormat.KV_2LTD
+ 
+-            obj = self.memory_allocator.allocate(shape, dtype, fmt)
+-            assert obj is not None
++            obj = self.memory_allocator.allocate([shape], [dtype], fmt)
++            if obj is None:
++                logger.error(f"[DOCA-DBG] Failed to allocate MemoryObj for key {i}")
++                raise RuntimeError("Memory allocation failed")
++
++            # Log GPU address info
++            if hasattr(obj, 'raw_data'):
++                gpu_ptr = obj.raw_data.data_ptr()
++                gpu_dev = obj.raw_data.device
++                logger.info(f"[DOCA-DBG] Allocated obj {i}: addr={obj.meta.address}, "
++                           f"gpu_ptr=0x{gpu_ptr:x}, device={gpu_dev}, shape={shape}")
++            else:
++                logger.info(f"[DOCA-DBG] Allocated obj {i}: addr={obj.meta.address}, shape={shape}")
+ 
+             obj_list.append(obj)
+-
+             mem_indices.append(obj.meta.address)
+             storage_indices.append(metadata.index)
+ 
+         if not mem_indices:
++            logger.info(f"[DOCA-DBG] No valid mem_indices, returning")
+             return obj_list
+ 
++        # NIXL transfer (batch for all backends including DOCA)
+         handle = self.agent.get_storage_to_mem_handle(mem_indices, storage_indices)
+         self.agent.post_blocking(handle)
+         self.agent.release_handle(handle)
+ 
++        # Validate returned objects
++        for i, obj in enumerate(obj_list):
++            if obj is not None:
++                valid = obj.is_valid()
++                logger.info(f"[DOCA-DBG] obj {i} valid={valid}")
++
++        logger.info(f"[DOCA-DBG] _nixl_transfer_async completed, returning {len(obj_list)} objects")
+         return obj_list
+ 
+     async def storage_to_mem(
+@@ -888,17 +989,7 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+         """
+         Combined method: collect metadata with lock, then do NIXL transfer.
+         """
+-        logger.info(
+-            "[NIXL-GET-STATIC] START storage_to_mem keys=%s",
+-            [k.to_string() for k in keys],
+-        )
+         metadata_list = self._collect_metadata_with_lock(keys)
+-        missing = [keys[i].to_string() for i, m in enumerate(metadata_list) if m is None]
+-        if missing:
+-            logger.info(
+-                "[NIXL-GET-STATIC] keys NOT in local key_dict: %s",
+-                missing,
+-            )
+         return await self._nixl_transfer_async(metadata_list)
+ 
+     def contains(self, key: CacheEngineKey, pin: bool = False) -> bool:
+@@ -960,6 +1051,24 @@ class NixlStaticStorageBackend(NixlStorageBackend):
+             for key in keys:
+                 self.progress_set.add(key)
+ 
++        # Increment ref_count to prevent memory_obj from being freed
++        # before mem_to_storage completes.
++        # storage_manager.batched_put will call ref_count_down() after
++        # this function returns; we must keep the objects alive until
++        # the async mem_to_storage coroutine finishes.
++        logger.info(
++            f"[DOCA-DBG] batched_submit_put_task: "
++            f"incrementing ref_count for {len(memory_objs)} mem_objs"
++        )
++        for i, mem_obj in enumerate(memory_objs):
++            old_rc = mem_obj.get_ref_count()
++            mem_obj.ref_count_up()
++            new_rc = mem_obj.get_ref_count()
++            logger.info(
++                f"[DOCA-DBG] mem_obj[{i}] addr={mem_obj.meta.address} "
++                f"ref_count {old_rc} -> {new_rc}"
++            )
++
+         asyncio.run_coroutine_threadsafe(
+             self.mem_to_storage(keys, memory_objs), self.loop
+         )
+@@ -1089,15 +1198,6 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+             nixl_config.backend,
+             nixl_config.backend_params,
+         )
+-        self.worker_id = metadata.worker_id
+-        logger.info(
+-            "[NIXL-INIT] NixlDynamicStorageBackend initialized: "
+-            "worker_id=%s agent_name=%s backend=%s buffer_device=%s",
+-            self.worker_id,
+-            self.agent.agent_name,
+-            nixl_config.backend,
+-            nixl_config.buffer_device,
+-        )
+ 
+     def set_presence_cache(self, cache: PresenceCache) -> None:
+         """Configure a custom cache policy for key presence tracking."""
+@@ -1181,12 +1281,6 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+         mem_indices = []
+         descs = []
+ 
+-        logger.debug(
+-            "[NIXL-GET] rank=%s START storage_to_mem keys=%s",
+-            getattr(self, "worker_id", "?"),
+-            [k.to_string() for k in keys],
+-        )
+-
+         # Prepare mem and storage indices
+         for idx in range(len(keys)):
+             # Allocate memory for the object
+@@ -1198,11 +1292,7 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+             )
+             if obj is None:
+                 # free previous allocated objects
+-                logger.warning(
+-                    "[NIXL-GET] rank=%s FAILED to allocate memory for key=%s",
+-                    getattr(self, "worker_id", "?"),
+-                    keys[idx].to_string(),
+-                )
++                logger.warning("Failed to allocate memory")
+                 for obj in obj_list:
+                     self.memory_allocator.free(obj)
+                 return [None] * len(keys)
+@@ -1215,12 +1305,6 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+             for idx in range(len(keys)):
+                 object_key = self._format_object_key(keys[idx])
+                 descs.append(NixlDesc(device_id=idx, meta_info=object_key))
+-                logger.debug(
+-                    "[NIXL-GET] rank=%s key=%s -> object_key=%s",
+-                    getattr(self, "worker_id", "?"),
+-                    keys[idx].to_string(),
+-                    object_key,
+-                )
+         else:
+             # Already validated in validate_nixl_backend
+             raise ValueError(f"unexpected mem_type: {self.agent.mem_type}")
+@@ -1238,18 +1322,8 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+         try:
+             self.agent.post_blocking(handle)
+             xfer_state = True
+-            logger.debug(
+-                "[NIXL-GET] rank=%s transfer SUCCESS keys=%s",
+-                getattr(self, "worker_id", "?"),
+-                [k.to_string() for k in keys],
+-            )
+         except nixlBind.nixlBackendError as exc:
+-            logger.warning(
+-                "[NIXL-GET] rank=%s transfer FAILED keys=%s error=%s",
+-                getattr(self, "worker_id", "?"),
+-                [k.to_string() for k in keys],
+-                exc,
+-            )
++            logger.warning(f"Batch Transfer failed: {exc}")
+             # Treat "not found", timeout or other transfer failures as recoverable
+             # Do not raise exception to avoid terminating the program
+             xfer_state = False
+@@ -1264,12 +1338,8 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+             end_time = time.time()
+             duration = end_time - start_time
+             logger.debug(
+-                "[NIXL-GET] rank=%s storage_to_mem SUCCESS for %d objects "
+-                "size=%d bytes duration=%.3fs",
+-                getattr(self, "worker_id", "?"),
+-                len(keys),
+-                page_size * len(keys),
+-                duration,
++                f"storage_to_mem for {len(keys)} objects size {page_size * len(keys)} "
++                f"took {duration:.6f} seconds"
+             )
+             return obj_list
+         else:
+@@ -1278,11 +1348,6 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+                 self.memory_allocator.free(obj)
+             for key in keys:
+                 self._cache_discard(key.chunk_hash)
+-            logger.debug(
+-                "[NIXL-GET] rank=%s storage_to_mem FAILED for %d keys, returning None",
+-                getattr(self, "worker_id", "?"),
+-                len(keys),
+-            )
+             return [None] * len(keys)
+ 
+     async def _wait_for_transfer(
+@@ -1330,22 +1395,10 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+         page_size = self.memory_allocator.align_bytes
+         descs = []
+ 
+-        logger.debug(
+-            "[NIXL-PUT] rank=%s START mem_to_storage keys=%s",
+-            getattr(self, "worker_id", "?"),
+-            [k.to_string() for k in keys],
+-        )
+-
+         if self.agent.mem_type == "OBJ":
+             for idx in range(len(keys)):
+                 object_key = self._format_object_key(keys[idx])
+                 descs.append(NixlDesc(device_id=idx, meta_info=object_key))
+-                logger.debug(
+-                    "[NIXL-PUT] rank=%s key=%s -> object_key=%s",
+-                    getattr(self, "worker_id", "?"),
+-                    keys[idx].to_string(),
+-                    object_key,
+-                )
+         else:
+             # Already validated in validate_nixl_backend
+             raise ValueError(f"unexpected mem_type: {self.agent.mem_type}")
+@@ -1372,43 +1425,23 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+                 )
+             )
+         else:
+-            try:
+-                self.agent.post_blocking(handle)
+-                xfer_ok = True
+-                logger.debug(
+-                    "[NIXL-PUT] rank=%s transfer SUCCESS keys=%s",
+-                    getattr(self, "worker_id", "?"),
+-                    [k.to_string() for k in keys],
+-                )
+-            except nixlBind.nixlBackendError as exc:
+-                xfer_ok = False
+-                logger.error(
+-                    "[NIXL-PUT] rank=%s transfer FAILED keys=%s error=%s",
+-                    getattr(self, "worker_id", "?"),
+-                    [k.to_string() for k in keys],
+-                    exc,
+-                )
+-
++            self.agent.post_blocking(handle)
+             self.agent.release_handle(handle)
+             self.agent.release_storage_handler(storage_reg_descs, storage_xfer_handler)
+ 
+             end_time = time.time()
+             duration = end_time - start_time
+             logger.debug(
+-                "[NIXL-PUT] rank=%s mem_to_storage %s for %d objects "
+-                "size=%d bytes duration=%.3fs",
+-                getattr(self, "worker_id", "?"),
+-                "SUCCESS" if xfer_ok else "FAILED",
+-                len(keys),
+-                page_size * len(keys),
+-                duration,
++                f"mem_to_storage for {len(keys)} objects size {page_size * len(keys)} "
++                f"took {duration:.3f} seconds"
+             )
+ 
+-            if xfer_ok:
+-                for key in keys:
+-                    with self.progress_lock:
+-                        self.progress_set.discard(key)
+-                    self._cache_add(key.chunk_hash)
++            for key in keys:
++                with self.progress_lock:
++                    self.progress_set.discard(key)
++                self._cache_add(key.chunk_hash)
++            for mem_obj in mem_objs:
++                mem_obj.ref_count_down()
+ 
+     def exists_in_put_tasks(self, key: CacheEngineKey) -> bool:
+         """
+@@ -1435,30 +1468,14 @@ class NixlDynamicStorageBackend(NixlStorageBackend):
+         """
+         # Check if already in progress
+         if self.exists_in_put_tasks(key):
+-            logger.debug(
+-                "[NIXL-CONTAINS] rank=%s key=%s RETURN=False (in put tasks)",
+-                getattr(self, "worker_id", "?"),
+-                key.to_string(),
+-            )
++            logger.debug(f"Key {key.chunk_hash:x} is in put tasks")
+             return False
+ 
+         # Check presence cache before hitting remote storage if not prefetching
+         if self._cache_contains(key.chunk_hash):
+-            logger.debug(
+-                "[NIXL-CONTAINS] rank=%s key=%s RETURN=True (presence cache hit)",
+-                getattr(self, "worker_id", "?"),
+-                key.to_string(),
+-            )
+             return True
+ 
+         xfer_state = self.key_exists(key)
+-        logger.debug(
+-            "[NIXL-CONTAINS] rank=%s key=%s object_key=%s query_result=%s",
+-            getattr(self, "worker_id", "?"),
+-            key.to_string(),
+-            self._format_object_key(key),
+-            xfer_state,
+-        )
+         if xfer_state:
+             self._cache_add(key.chunk_hash)
+ 
+diff --git a/lmcache/v1/storage_backend/storage_manager.py b/lmcache/v1/storage_backend/storage_manager.py
+index c47cba7..ece8a93 100644
+--- a/lmcache/v1/storage_backend/storage_manager.py
++++ b/lmcache/v1/storage_backend/storage_manager.py
+@@ -444,8 +444,18 @@ class StorageManager:
+             backend.batched_submit_put_task(ks, objs, transfer_spec=transfer_spec)
+ 
+         for cname, (ks, objs) in obj_dict.items():
+-            for memory_obj in objs:
++            logger.info(
++                f"[LMCache-MEM] storage_manager.batched_put: "
++                f"calling ref_count_down for {len(objs)} objs (backend={cname})"
++            )
++            for i, memory_obj in enumerate(objs):
++                old_rc = memory_obj.get_ref_count()
+                 memory_obj.ref_count_down()
++                new_rc = memory_obj.get_ref_count()
++                logger.info(
++                    f"[LMCache-MEM] obj[{i}] addr={memory_obj.meta.address} "
++                    f"ref_count {old_rc} -> {new_rc}"
++                )
+ 
+     def get(
+         self,
+diff --git a/lmcache/v1/token_database.py b/lmcache/v1/token_database.py
+index ba03665..652ca1d 100644
+--- a/lmcache/v1/token_database.py
++++ b/lmcache/v1/token_database.py
+@@ -211,7 +211,7 @@ class TokenDatabase(metaclass=abc.ABCMeta):
+         # When save_only_first_rank is enabled (for MLA), we deliberately
+         # collapse the CacheEngineKey.world_size to 1 so that cache keys
+         # become world-size agnostic across compatible deployments.
+-        key = CacheEngineKey(
++        return CacheEngineKey(
+             self.metadata.model_name,
+             self.metadata.world_size if not self.save_only_first_rank else 1,
+             self.metadata.worker_id,
+@@ -219,15 +219,6 @@ class TokenDatabase(metaclass=abc.ABCMeta):
+             self.metadata.kv_dtype,
+             request_configs,
+         )
+-        logger.debug(
+-            "[KEYGEN] worker_id=%s world_size=%s save_only_first_rank=%s chunk_hash=%s key=%s",
+-            self.metadata.worker_id,
+-            self.metadata.world_size,
+-            self.save_only_first_rank,
+-            chunk_hash,
+-            key.to_string(),
+-        )
+-        return key
+ 
+     def _canonicalize_hash_inputs(
+         self,
