@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Convenience orchestration script for nixl-doca-dma-proxy.
+# Convenience orchestration script for BlueCache.
 #
 # Usage:
 #   ./scripts/build_all.sh [NIXL_SOURCE_DIR]
@@ -20,7 +20,7 @@ BUILD_DPU_AGENT="${BUILD_DPU_AGENT:-ON}"
 BUILD_EXAMPLES="${BUILD_EXAMPLES:-ON}"
 
 echo "============================================================"
-echo "Building nixl-doca-dma-proxy"
+echo "Building BlueCache"
 echo "============================================================"
 
 # 1. Patch NIXL if requested.

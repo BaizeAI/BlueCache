@@ -1,6 +1,6 @@
 # LMCache Integration
 
-NIXL DOCA DMA Proxy is designed to accelerate **KV-cache offload** in LMCache deployments. This document explains the integration from an LMCache operator's point of view.
+BlueCache is designed to accelerate **KV-cache offload** in LMCache deployments. This document explains the integration from an LMCache operator's point of view.
 
 ## Why DPU Offload for KV Cache
 
@@ -10,7 +10,7 @@ LMCache stores reusable KV tensors across layers and requests. When the cache wo
 - Contends for Host memory bandwidth.
 - Adds latency.
 
-The DOCA DMA Proxy backend moves the offload path to the BlueField DPU. The DPU's ARM cores and DMA engine handle the entire GPU↔storage data movement, leaving the Host CPU and memory subsystem free for inference.
+The BlueCache backend moves the offload path to the BlueField DPU. The DPU's ARM cores and DMA engine handle the entire GPU↔storage data movement, leaving the Host CPU and memory subsystem free for inference.
 
 ## Deployment Topology
 
@@ -61,7 +61,7 @@ The DOCA DMA Proxy backend moves the offload path to the BlueField DPU. The DPU'
 On the host, patch and build NIXL:
 
 ```bash
-cd nixl-doca-dma-proxy
+cd BlueCache
 ./scripts/patch_nixl.sh /path/to/nixl/source
 cd /path/to/nixl/source
 meson setup build -Denable_plugins=DOCA_DMA_PROXY
@@ -74,7 +74,7 @@ ninja -C build install
 On the BlueField DPU:
 
 ```bash
-cd nixl-doca-dma-proxy
+cd BlueCache
 mkdir build && cd build
 cmake .. -DDOCA_DIR=/opt/mellanox/doca -DNIXL_ROOT=/opt/nvidia/nvda_nixl
 make dpu_dma_copy

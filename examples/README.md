@@ -1,6 +1,6 @@
 # Examples
 
-This directory contains reference material and standalone programs that show how to use the NIXL DOCA DMA Proxy backend.
+This directory contains reference material and standalone programs that show how to use the BlueCache `DOCA_DMA_PROXY` backend.
 
 ## `python/`
 

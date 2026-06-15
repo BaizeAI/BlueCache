@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in NIXL DOCA DMA Proxy. This document describes how to build, test, and upstream changes.
+Thank you for your interest in BlueCache. This document describes how to build, test, and upstream changes.
 
 ## Repository Structure
 

@@ -1,6 +1,6 @@
-# DOCA DMA Proxy Plugin
+# BlueCache NIXL Plugin (DOCA_DMA_PROXY)
 
-> This plugin is part of the [`nixl-doca-dma-proxy`](https://github.com/<org>/nixl-doca-dma-proxy) project. It is designed to be upstreamed to the NIXL main repository via the `scripts/patch_nixl.sh` helper.
+> This plugin is part of [BlueCache](https://github.com/BaizeAI/BlueCache). It is designed to be upstreamed to the NIXL main repository via the `scripts/patch_nixl.sh` helper.
 
 NIXL backend plugin for high-throughput DMA transfers between Host GPU memory and a local BlueField DPU via NVIDIA DOCA DMA and DOCA Communication Channel (Comch).
 

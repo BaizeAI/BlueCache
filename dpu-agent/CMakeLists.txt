@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# BlueField DPU Agent for NIXL DOCA DMA Proxy.
+# BlueField DPU Agent for BlueCache.
 #
 # Builds:
 #   - dpu_dma_copy : DPU-side service (requires DOCA + NIXL)

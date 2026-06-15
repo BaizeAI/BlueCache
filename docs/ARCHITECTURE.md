@@ -2,7 +2,7 @@
 
 ## Overview
 
-NIXL DOCA DMA Proxy enables high-throughput, CPU-bypass data movement between **Host GPU memory** and **BlueField DPU memory/storage**. It is implemented as two companion components:
+BlueCache enables high-throughput, CPU-bypass data movement between **Host GPU memory** and **BlueField DPU memory/storage**. It is implemented as two companion components:
 
 1. **NIXL backend plugin (`DOCA_DMA_PROXY`)** — runs on the host, inside a NIXL application.
 2. **DPU agent (`dpu_dma_copy`)** — runs on the BlueField DPU ARM cores.

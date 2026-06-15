@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# C++ examples for the NIXL DOCA DMA Proxy backend.
+# C++ examples for the BlueCache backend.
 
 cmake_minimum_required(VERSION 3.18)
 

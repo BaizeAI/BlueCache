@@ -1,49 +1,133 @@
-# NIXL DOCA DMA Proxy
+# BlueCache
 
-High-throughput, CPU-bypass data movement between Host GPU memory and BlueField DPU memory/storage, exposed as a NIXL backend plugin.
+A complete GPU KV-cache offload solution that moves KV tensors from Host GPU memory to BlueField DPU-backed storage tiers without Host CPU involvement.
 
-This repository is the upstream home for:
+## Overview
 
-1. **`nixl-plugin/`** — The `DOCA_DMA_PROXY` NIXL backend plugin. It is contributed to the NIXL project via a patch script (and eventually a PR).
-2. **`dpu-agent/`** — The proxy service that runs on the BlueField DPU ARM cores.
-3. **`examples/`** — Reference applications, including an LMCache KV-cache offload scenario.
-4. **`docs/`** — Architecture and integration documentation.
+This project provides an end-to-end pipeline for offloading GPU-resident data — primarily LLM KV caches — to storage attached to a local BlueField DPU. It is built from three integrated pieces:
 
-## Use Case: LMCache KV-Cache Offload
+1. **DPU Agent (`dpu-agent/`)** — Runs on the BlueField DPU ARM cores. It imports the remote GPU memory map, executes DOCA DMA operations, and writes incoming data to DPU-side storage backends.
+2. **NIXL Plugin (`nixl-plugin/`)** — A host-side NIXL backend named `DOCA_DMA_PROXY`. It registers GPU buffers as `VRAM_SEG`, exports them over PCIe with DOCA DMA, and forwards transfer requests to the DPU agent.
+3. **LMCache Integration (`examples/lmcache/`)** — A patch set and configuration example that enables LMCache v0.4.3 to use the `DOCA_DMA_PROXY` backend for transparent KV-cache tiering.
 
-One key application of this backend is **offloading LLM KV caches from GPU memory to DPU-attached storage** without Host CPU involvement.
+Together these components let an application such as LMCache express a transfer as `VRAM_SEG ↔ OBJ_SEG` and have the actual PCIe DMA and storage I/O executed by the DPU.
 
-In an LMCache + vLLM deployment:
+## Supported DPU storage targets
 
-- vLLM keeps hot KV tensors in GPU HBM.
-- When the cache tier needs to evict or persist tensors, LMCache hands the GPU buffer to NIXL through the `DOCA_DMA_PROXY` backend.
-- The plugin exports the GPU buffer via DOCA DMA and sends a batched control request to the DPU agent.
-- The DPU agent imports the GPU mmap, runs DOCA DMA into its staging buffer, and writes data to local storage via its POSIX backend.
-- On a cache miss, the DPU agent reads the data back from storage and DMAs it directly into the GPU.
+The DPU agent can land data in multiple backend types, allowing the same offload path to target different cost/performance tiers:
 
-This offloads both the data movement and storage I/O to the BlueField DPU, leaving the Host CPU and memory subsystem free for inference.
+| Target | How it is used | Typical use case |
+|--------|----------------|------------------|
+| **DPU DRAM** | Pre-allocated staging buffer; can also serve as a fast transient tier | Low-latency cache spill |
+| **DPU-local disk** | POSIX files via the agent's `posix_storage_backend` | Capacity tier on BlueField NVMe |
+| **Remote / object storage** | NIXL `OBJ_SEG` backend (e.g. `xdfs_storage_backend`) | Shared object store, distributed cache |
 
-The reference integration is provided under [`examples/lmcache/`](examples/lmcache/):
+Bulk data always moves over DOCA DMA between Host GPU and DPU. Only small control messages travel over DOCA Comch or TCP.
 
-- `lmcache_integration.patch` — Patches required on top of LMCache v0.4.3.
-- `lmcache-config.yaml` — Sample LMCache configuration for the `DOCA_DMA_PROXY` backend.
+## Why this matters
 
-See [`examples/lmcache/README.md`](examples/lmcache/README.md) for the full setup and tuning guide.
+In LLM serving, the KV cache is large, grows with sequence length, and competes with model weights for limited GPU HBM. Existing offload paths often route data through the Host CPU or across the network, which:
+
+- consumes host CPU cycles that could run the inference engine,
+- adds extra memory copies,
+- and is hard to integrate cleanly with a tiered cache.
+
+By using the BlueField DPU's dedicated DOCA DMA engine, this solution:
+
+- moves data directly between GPU and DPU storage across the PCIe complex,
+- keeps the host CPU out of the data path,
+- and exposes the offload path through the standard NIXL API so applications like LMCache do not need to know DOCA details.
+
+## Architecture
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│  Host                                                                                   │
+│  ┌─────────────────────┐    ┌─────────────────────────────┐                             │
+│  │ LMCache / vLLM      │    │ NIXL Agent                  │                             │
+│  │ (KV-cache manager)  │───►│ + DOCA_DMA_PROXY backend    │                             │
+│  └─────────────────────┘    │   - registers GPU VRAM      │                             │
+│                             │   - exports GPU mmap        │                             │
+│                             │   - sends transfer requests │                             │
+│                             └─────────────┬───────────────┘                             │
+│                                           │                                             │
+│                              Control plane│(DOCA Comch / TCP)                          │
+│                                           ▼                                             │
+│  ┌─────────────────────┐    ┌─────────────────────────────┐                             │
+│  │ GPU HBM (VRAM_SEG)  │◄──►│ DOCA DMA over PCIe          │                             │
+│  └─────────────────────┘    └─────────────────────────────┘                             │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────────────────────────────────┐
+│  BlueField DPU                                                                          │
+│  ┌─────────────────────────────────────────────────────────────────────────────────┐    │
+│  │ dpu_dma_copy agent                                                              │    │
+│  │  ┌───────────────┐    ┌───────────────┐    ┌─────────────────────────────────┐  │    │
+│  │  │ DOCA DMA      │───►│ staging buffer│───►│ NIXL storage backend            │  │    │
+│  │  │ engine        │    │ (DPU DRAM)    │    │ (posix / xdfs / xdfs_kv / ...)  │  │    │
+│  │  └───────────────┘    └───────────────┘    └─────────────────────────────────┘  │    │
+│  │                                              │                                   │    │
+│  │                                              ▼                                   │    │
+│  │                                       ┌───────────────┐                          │    │
+│  │                                       │ DPU-local     │                          │    │
+│  │                                       │ NVMe / OBJ    │                          │    │
+│  │                                       └───────────────┘                          │    │
+│  └─────────────────────────────────────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### DPU Agent
+
+The DPU agent is the piece that executes the offload. It runs as a service on the BlueField DPU and is intentionally separate from the NIXL library so it can evolve independently.
+
+Responsibilities:
+
+- Import the host GPU mmap from the PCI export descriptor sent by the plugin.
+- Maintain a reusable DPU-side staging buffer.
+- Execute chunked, pipelined DOCA DMA with configurable queue depth.
+- Forward received data to a NIXL storage backend running on the DPU, which in turn writes to local files or object storage.
+
+Build and run instructions are in [`dpu-agent/README.md`](dpu-agent/README.md).
+
+### NIXL Plugin
+
+The host plugin implements the NIXL `nixlBackendEngine` interface. It exposes two memory types:
+
+- `VRAM_SEG` — Host GPU memory, exported via `doca_mmap_export_pci()`.
+- `OBJ_SEG` — DPU-resident object/file, identified by a path or key string.
+
+The backend is local-only (`supportsRemote() == false`): both the GPU and the DPU must be reachable through the same host-side BlueField PCI function.
+
+Because NIXL loads backends dynamically, the plugin source is injected into a NIXL source tree with [`scripts/patch_nixl.sh`](scripts/patch_nixl.sh) and built together with NIXL.
+
+### LMCache Integration
+
+[`examples/lmcache/`](examples/lmcache/) contains:
+
+- `lmcache_integration.patch` — modifications to LMCache v0.4.3 to recognize and use the `DOCA_DMA_PROXY` backend.
+- `lmcache-config.yaml` — sample configuration.
+- `patch_lmcache.sh` — helper that applies the patch idempotently.
+
+After patching LMCache, you can configure a storage backend that points to the DPU agent and offload KV tensors transparently.
 
 ## Repository Layout
 
 ```text
 .
-├── common/              # Shared host-DPU control channel + wire protocol
+├── common/              # Shared host-DPU control channel + wire protocol (dma_transfer.h)
 ├── nixl-plugin/         # NIXL backend plugin source (patch into NIXL)
 ├── dpu-agent/           # BlueField DPU proxy service
 ├── examples/
 │   ├── cpp/             # NIXL C++ example
 │   ├── python/          # NIXL Python example
 │   ├── standalone/      # Standalone host test tool (no NIXL required)
-│   └── lmcache/         # KV-cache offload reference architecture
-├── scripts/             # patch_nixl.sh, build helpers
-└── docs/                # Architecture and integration docs
+│   └── lmcache/         # LMCache v0.4.3 integration patch
+├── scripts/             # patch_nixl.sh and build helpers
+├── docs/                # Architecture and integration docs
+├── CMakeLists.txt
+├── LICENSE
+└── CONTRIBUTING.md
 ```
 
 ## Quick Start
@@ -53,26 +137,25 @@ See [`examples/lmcache/README.md`](examples/lmcache/README.md) for the full setu
 On the BlueField DPU:
 
 ```bash
-# Ensure NIXL is installed (the DPU agent uses NIXL storage backends)
-export NIXL_ROOT=/opt/nvidia/nvda_nixl
 export DOCA_DIR=/opt/mellanox/doca
+export NIXL_ROOT=/opt/nvidia/nvda_nixl
 
-mkdir build && cd build
+mkdir -p build && cd build
 cmake .. -DBUILD_EXAMPLES=OFF
 make -j$(nproc) dpu_dma_copy
 ```
 
-Run the agent:
+Run the agent (TCP fallback mode for the easiest first test):
 
 ```bash
-./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4 -b posix -T
 ```
 
-Use `-T` to switch from DOCA Comch to TCP control mode.
+Omit `-T` to use DOCA Comch mode.
 
 ### 2. Patch NIXL with the Plugin
 
-On the host (where you build NIXL):
+On the host where NIXL is built:
 
 ```bash
 ./scripts/patch_nixl.sh /path/to/nixl/source
@@ -82,51 +165,37 @@ meson setup build -Denable_plugins=DOCA_DMA_PROXY
 ninja -C build
 ```
 
-The script copies `nixl-plugin/` into the NIXL source tree and patches the build files.
+The patch script is idempotent; running it multiple times is safe.
 
-> **Note**: This plugin has been verified against **NIXL v1.1.0**. Other NIXL versions may require API or build-system adjustments and have not been tested.
-
-### 3. Use the Backend from NIXL
-
-```cpp
-nixl_b_params_t params;
-params["host_pci"] = "0000:ba:00.0";
-params["gpu_id"]   = "0";
-
-nixlBackendInitParams init;
-init.localAgent = "host_agent";
-init.type = "DOCA_DMA_PROXY";
-init.customParams = &params;
-
-nixlBackendEngine *engine = new nixlDocaDmaProxyEngine(&init);
-```
-
-See [`examples/cpp/`](examples/cpp/) for a NIXL C++ example, [`examples/python/`](examples/python/) for a NIXL Python end-to-end test, and [`examples/standalone/`](examples/standalone/) for a standalone host test tool that does not require NIXL. Architecture details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
-### 4. Quick Test with Python
-
-After the DPU agent and NIXL plugin are built:
+### 3. Run the Python Example
 
 ```bash
-# On DPU
-./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 2048 -q 64 -b posix -w 1 -s 64 -T
-
-# On Host
 export NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/plugins
+
 python3 examples/python/nixl_doca_dma_proxy_example.py \
-    -o push -p 0000:ba:00.0 -f /data/test_obj -s 64 -g 0 \
-    -d 10.75.70.125 -m tcp
+    -o push \
+    -p 0000:ba:00.0 \
+    -g 0 \
+    -f /data/test_obj \
+    -s 64 \
+    -d 10.75.70.125 \
+    -m tcp
 ```
 
-See [`examples/python/README.md`](examples/python/README.md) for the full push/pull examples.
+See [`examples/python/README.md`](examples/python/README.md) for push/pull examples and COMCH-mode usage.
+
+## Compatibility
+
+This project has been verified against **NIXL v1.1.0**. Other NIXL versions may require minor adjustments to `scripts/patch_nixl.sh` or the plugin source.
 
 ## Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Host plugin, DPU agent, control plane, and data plane design.
 - [`docs/LMCache_INTEGRATION.md`](docs/LMCache_INTEGRATION.md) — KV-cache offload reference architecture.
+- [`dpu-agent/README.md`](dpu-agent/README.md) — Build, run, and tune the DPU agent.
+- [`examples/python/README.md`](examples/python/README.md) — Python end-to-end example.
+- `examples/standalone/` — Standalone host test tool that does not require NIXL.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Build, test, and NIXL upstreaming workflow.
-
-Common build and runtime issues are covered in the **Troubleshooting** section below.
 
 ## Troubleshooting
 
@@ -149,8 +218,6 @@ ninja -C build
 The C++ examples require CUDA Toolkit. On a machine without CUDA, disable examples:
 
 ```bash
-export DOCA_DIR=/opt/mellanox/doca
-export NIXL_ROOT=/opt/nvidia/nvda_nixl
 cmake .. -DBUILD_EXAMPLES=OFF
 make dpu_dma_copy
 ```
@@ -159,9 +226,7 @@ Or build the DPU agent directly from the `dpu-agent/` directory:
 
 ```bash
 cd dpu-agent
-mkdir build && cd build
-cmake ..
-make dpu_dma_copy
+./scripts/build_dpu.sh
 ```
 
 ### `DOCA_DMA_PROXY` plugin not found at runtime

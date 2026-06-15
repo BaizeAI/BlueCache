@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     int gpu_id = 0;
     size_t size = 64 * 1024 * 1024; // 64 MiB
 
-    std::cout << "NIXL DOCA DMA Proxy Example" << std::endl;
+    std::cout << "BlueCache Example" << std::endl;
     std::cout << "  host_pci : " << host_pci << std::endl;
     std::cout << "  dpu_path : " << dpu_path << std::endl;
     std::cout << "  size     : " << size << " bytes" << std::endl;

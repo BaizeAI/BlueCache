@@ -1,43 +1,41 @@
-# GPU <-> DPU DMA Copy
+# DPU Agent (`dpu_dma_copy`)
 
-> This directory is part of the [`nixl-doca-dma-proxy`](../) project. It contains the BlueField DPU agent (`dpu_dma_copy`).
->
-> 主机侧独立测试程序 `gpu_dma_copy` 已移到 [`examples/standalone/`](../examples/standalone/)。
+The `dpu_dma_copy` executable is the BlueField DPU agent. It runs on the DPU and executes DOCA DMA operations requested by the host. The matching host-side test client is in [`examples/standalone/`](../examples/standalone/).
 
-这个目录现在是 `nixl-doca-dma-proxy` 项目的一部分，包含 DPU 代理服务：
+For a full project overview, see the [root README](../README.md).
 
-- `dpu_dma_copy`: 运行在 BlueField DPU，负责导入 remote mmap 并执行 DOCA DMA
+## Overview
 
-支持两种方向：
+`dpu_dma_copy` runs on the BlueField DPU and provides a simple request/response service for GPU↔DPU DMA transfers:
 
-- `push`: Host GPU -> DPU file
-- `pull`: DPU file -> Host GPU
+- **Push**: Host GPU → file on the DPU
+- **Pull**: File on the DPU → Host GPU
 
-控制面支持两种模式（可通过 `-T` 参数切换）：
+Control plane:
 
-- **COMCH 模式**（默认）：使用 DOCA Comch，无需 DPU 有可达 IP
-- **TCP 模式**（`-T`）：使用普通 TCP socket，COMCH 不可用时的备选方案
+- **COMCH mode** (default): uses DOCA Comch; no routable DPU IP required.
+- **TCP mode** (`-T`): fallback using plain TCP socket on port `18517`.
 
-数据面使用 DOCA DMA + `doca_mmap_export_pci()` / `doca_mmap_create_from_export()`。
+Data plane uses DOCA DMA with `doca_mmap_export_pci()` / `doca_mmap_create_from_export()`.
 
 ## Design
 
-这次重写刻意只保留核心功能：
+The DPU agent provides the core pieces needed for host-driven DMA:
 
-- 不再依赖官方 sample 源码
-- 控制层通过 `ctrl_channel` 抽象，支持 COMCH 和 TCP 两种后端
-- 不再保留旧的 KV cache demo、带宽测试程序和多套协议
-- DPU 侧只维护一个可复用的 staging buffer，避免每次传输都重新注册大块本地内存
+- One persistent staging buffer allocated at startup and reused across transfers.
+- Chunked DMA pipeline so a single transfer does not have to fit in one task.
+- Control-plane abstraction (`ctrl_channel`) supporting both COMCH and TCP backends.
+- Shared control-plane utilities (`app_log`, `ctrl_channel`, `comch_ctrl`, `doca_device_utils`) in [`common/`](../common/).
 
-实际链路如下：
+Transfer flow:
 
-1. Host 分配 GPU buffer
-2. Host 用 BF/BlueField 对应的 host-side PCI function 导出 GPU mmap
-3. Host 通过 DOCA Comch 发送请求、目标 DPU 文件路径、remote address 和 export descriptor
-4. DPU 导入 remote mmap
-5. DPU 按 chunk 流式执行 DMA
-6. `push` 时把 chunk 写入 DPU 本地文件
-7. `pull` 时从 DPU 本地文件读入 staging buffer，再 DMA 写回 Host GPU
+1. Host allocates a GPU buffer.
+2. Host exports the GPU memory via the host-side BlueField PCI function.
+3. Host sends the request over COMCH/TCP, including the target file path, remote address, and export descriptor.
+4. DPU imports the remote mmap.
+5. DPU runs chunked DMA.
+6. For `push`, chunks are written to the DPU-local file.
+7. For `pull`, chunks are read from the DPU-local file into the staging buffer and then DMA'd to the host GPU.
 
 ## Repository Layout
 
@@ -58,30 +56,28 @@
     └── start_dpu_workers.sh
 ```
 
-共享的控制层代码（`ctrl_channel`、`comch_ctrl`、`doca_device_utils`、`app_log`）现在位于 [`common/`](../common/)。
-
 ## Requirements
 
 ### Host
 
 - x86 host
 - NVIDIA GPU with GPUDirect RDMA support
-- CUDA toolkit
+- CUDA Toolkit
 - DOCA host package
 - `nvidia-peermem` loaded
-- 能看到 host-side BF/BlueField PCI function，例如 `0000:ba:00.0`
+- Host-side BlueField PCI function visible, e.g. `0000:ba:00.0`
 
 ### DPU
 
 - BlueField DPU
-- DOCA dpu package
-- 能看到 DPU-side DMA PCI function，例如 `0000:03:00.0`
+- DOCA DPU package
+- DPU-side DMA PCI function visible, e.g. `0000:03:00.0`
 
 ## Build
 
 ### Host standalone test tool
 
-主机侧独立测试程序 `gpu_dma_copy` 现在在 [`examples/standalone/`](../examples/standalone/) 目录下：
+The host test tool is in [`examples/standalone/`](../examples/standalone/):
 
 ```bash
 cd ../examples/standalone
@@ -89,29 +85,29 @@ chmod +x scripts/build_host.sh
 ./scripts/build_host.sh
 ```
 
-产物：
+Output:
 
 ```bash
-examples/standalone/build-host/gpu_dma_copy
+examples/standalone/build-host/examples/standalone/gpu_dma_copy
 ```
 
-### DPU
+### DPU agent
 
 ```bash
 chmod +x scripts/build_dpu.sh
 ./scripts/build_dpu.sh
 ```
 
-产物：
+Output:
 
 ```bash
 build-dpu/dpu_dma_copy
 ```
 
-或者从项目顶层只编译 DPU Agent：
+Or build only the DPU agent from the project root:
 
 ```bash
-cd /path/to/nixl-doca-dma-proxy
+cd /path/to/BlueCache
 mkdir -p build && cd build
 cmake .. -DBUILD_EXAMPLES=OFF -DDOCA_DIR=/opt/mellanox/doca
 make dpu_dma_copy
@@ -119,195 +115,194 @@ make dpu_dma_copy
 
 ## Run
 
-### 1. 启动 DPU 服务
+### 1. Start the DPU service
 
-**COMCH 模式（默认）：**
+COMCH mode (default):
 
 ```bash
 ./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
 ```
 
-**TCP 模式（COMCH 不可用时）：**
+TCP mode (fallback):
 
 ```bash
 ./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4 -T
 ```
 
-TCP 模式监听 `0.0.0.0:18517`，host 通过 DPU 的管理 IP 连接。
+DPU options:
 
-DPU 侧参数：
+- `-p`: DPU-side DMA PCI address
+- `-m`: DPU staging buffer size in MiB
+- `-c`: Single DMA chunk size in MiB (auto-selected by default)
+- `-q`: Concurrent DMA task count (default `4`)
+- `-r`: DPU-side representor PCI address (auto-selected by default, COMCH only)
+- `-S`: Comch service name (default `gpu_dpu_dma_copy`, COMCH only)
+- `-T`: Use TCP control plane instead of COMCH
 
-- `-p`: DPU 侧 DMA PCI 地址
-- `-m`: DPU staging buffer 大小，单位 MiB
-- `-c`: 单个 DMA chunk 大小，单位 MiB，默认自动选择
-- `-q`: DPU 侧并发 DMA task 数，默认 `4`
-- `-r`: DPU side representor PCI，默认自动选择（仅 COMCH 模式）
-- `-S`: Comch service name，默认 `gpu_dpu_dma_copy`（仅 COMCH 模式）
-- `-T`: 使用 TCP 控制面，替代 COMCH
+On startup the service prints the available DMA device, staging buffer size, maximum task size, and the effective chunk size / queue depth.
 
-启动后会打印：
+### 2. Host GPU → DPU file
 
-- 可用 DMA 设备
-- staging buffer 大小
-- 设备允许的单 task 最大 size
-- 实际采用的 chunk size 和 queue depth
-
-### 2. Host GPU -> DPU file
-
-**COMCH 模式：**
+COMCH mode:
 
 ```bash
-./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256
 ```
 
-**TCP 模式：**
+TCP mode:
 
 ```bash
-./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256 -T <DPU_IP>
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256 -T <DPU_IP>
 ```
 
-Host 侧参数：
+Host options:
 
-- `-o push/pull`: 传输方向
-- `-p`: host-side BF PCI 地址（DMA 导出 GPU mmap 需要）
+- `-o push/pull`: transfer direction
+- `-p`: host-side BlueField PCI address
 - `-g`: GPU ID
-- `-f`: DPU 上的目标/源文件路径
-- `-s`: 生成一块指定大小的 GPU buffer，单位 MiB
-- `-i`: 把本地文件先拷进 GPU 再发到 DPU（push 模式）
-- `-O`: 把拉回的 GPU 内容落盘（pull 模式）
-- `-b`: 填充值，默认 `0x5a`
-- `-S`: Comch service name（仅 COMCH 模式）
-- `-T <DPU_IP>`: 使用 TCP 控制面，指定 DPU 管理 IP
+- `-f`: target/source file path on the DPU
+- `-s`: allocate a synthetic GPU buffer of the given size in MiB
+- `-i`: copy a local file into GPU memory before pushing
+- `-O`: write pulled GPU data to a local file
+- `-b`: fill pattern byte (default `0x5a`)
+- `-S`: Comch service name (COMCH only)
+- `-T <DPU_IP>`: use TCP control plane and connect to this DPU IP
 
-### 3. DPU file -> Host GPU
+### 3. DPU file → Host GPU
 
-**COMCH 模式：**
-
-```bash
-./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -O /tmp/from_gpu.bin
-```
-
-**TCP 模式：**
+COMCH mode:
 
 ```bash
-./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -T <DPU_IP> -O /tmp/from_gpu.bin
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -O /tmp/from_gpu.bin
 ```
 
-## Performance
+TCP mode:
 
-DPU 端和 Host 端打印的吞吐含义不同：
+```bash
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -T <DPU_IP> -O /tmp/from_gpu.bin
+```
 
-- DPU 打印的是 DMA 时间和 DMA 吞吐
-- Host 打印的是端到端时间和端到端吞吐
+## Performance Notes
 
-这两者一般不会相同，因为 Host 端包含：
+The DPU and host report different throughput numbers:
 
-- 控制消息往返（COMCH 或 TCP）
-- DPU 文件读写
-- DPU staging buffer 上的 chunk 流水
+- DPU prints DMA time and DMA bandwidth.
+- Host prints end-to-end time and end-to-end bandwidth.
 
-而 DPU 端的 `dma_bandwidth_gbps` 更接近真实 PCIe DMA 带宽。
+They usually differ because the host number includes control-message round trips, DPU file I/O, and staging-buffer chunk pipelining. The DPU `dma_bandwidth_gbps` is the closest to raw PCIe DMA bandwidth.
 
 ## Tuning
 
-### Chunk Size
+### Chunk size
 
-单次 DMA task 大小不能超过设备能力上限。程序会自动读取：
+A single DMA task cannot exceed the device limit. The program reads:
 
 ```c
 doca_dma_cap_task_memcpy_get_max_buf_size(...)
 ```
 
-如果不显式传 `-c`，就自动取：
+If `-c` is not given, the chunk size is the smaller of:
 
-- 设备允许的最大单 task size
-- `stage_buffer / queue_depth`
+- the device maximum task size
+- `staging_buffer_size / queue_depth`
 
-两者中的较小值。
+### Queue depth
 
-### Queue Depth
-
-`-q` 控制 DPU 侧同一批次会提交多少个 DMA task。
-
-建议从这些值开始试：
+`-q` controls how many DMA tasks the DPU submits in a batch. Good starting points:
 
 - `-q 1`
 - `-q 4`
 - `-q 8`
 
-不是越大越快。很多平台在 `4` 或 `8` 已经接近上限。
+Larger is not always better; many platforms saturate around `4` or `8`.
 
-### Staging Buffer
+### Staging buffer
 
-`-m` 需要至少满足：
+`-m` must satisfy:
 
 ```text
-stage_size >= queue_depth * chunk_size
+staging_size >= queue_depth * chunk_size
 ```
 
-如果你要更大的 chunk 或更高并发，先把 `-m` 提上去。
+Increase `-m` before increasing chunk size or queue depth.
 
 ## Notes
 
-### 控制面：COMCH vs TCP
+### Control plane: COMCH vs TCP
 
-控制面只传少量消息：操作方向、文件路径、remote address、export descriptor、状态回执。
+The control plane only carries small messages: direction, file path, remote address, export descriptor, and status responses. Bulk data always uses DOCA DMA, not the control channel.
 
-- **COMCH 模式**：通过 DOCA Comch 传递，无需 DPU 有可达 IP，但依赖 DPU 上的 net representor 正确配置
-- **TCP 模式**：通过普通 TCP socket（端口 18517）传递，需要 host 能通过管理网络访问 DPU IP；当 COMCH 因 DPU 配置问题不可用时使用
+- **COMCH mode**: uses DOCA Comch; does not require a routable DPU IP, but relies on correct net representor configuration on the DPU.
+- **TCP mode**: uses a plain TCP socket on port `18517`; requires the host to reach the DPU management IP. Use this when COMCH is unavailable.
 
-大块数据无论哪种模式都走 DOCA DMA，不走控制面。
+### Staging buffer reuse
 
-### 为什么 DPU 侧预分配 staging buffer
+Re-allocating and registering a large local buffer on the DPU for every transfer inflates end-to-end latency. The DPU agent registers one staging buffer at startup and reuses it.
 
-如果每次传输都在 DPU 上重新分配和注册一大块本地内存，端到端时间会被 setup 成本放大。现在的实现只在启动时注册一次 staging buffer，后续传输重复使用。
+### Alignment warnings
 
-### 对齐告警
-
-如果看到：
+A message such as:
 
 ```text
 Memory range isn't aligned to 64B
 ```
 
-这通常是性能告警，不一定导致失败。当前实现已经把 DPU staging buffer 做了 `4096` 对齐；GPU buffer 由 `cudaMalloc()` 分配。
+is usually a performance hint rather than a hard failure. The DPU staging buffer is aligned to `4096` bytes; GPU buffers are allocated by `cudaMalloc()`.
 
 ## Quick Test
 
-### COMCH 模式
+### COMCH mode
 
-1. DPU:
+On the DPU:
+
 ```bash
 ./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
 ```
-2. Host push:
+
+On the host, push:
+
 ```bash
-./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64
-```
-3. Host pull:
-```bash
-./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -O /tmp/test.out
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64
 ```
 
-### TCP 模式（COMCH 不可用时）
+On the host, pull:
 
-1. DPU（加 `-T`）:
+```bash
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -O /tmp/test.out
+```
+
+### TCP mode (when COMCH is unavailable)
+
+On the DPU:
+
 ```bash
 ./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4 -T
 ```
-2. Host push（加 `-T <DPU_IP>`）:
+
+On the host, push:
+
 ```bash
-./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64 -T 192.168.100.2
-```
-3. Host pull:
-```bash
-./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -T 192.168.100.2 -O /tmp/test.out
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64 -T 192.168.100.2
 ```
 
-4. 如果 push 用的是 `-i /tmp/local_input.bin`，比较：
+On the host, pull:
+
+```bash
+../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+    -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -T 192.168.100.2 -O /tmp/test.out
+```
+
+If push used `-i /tmp/local_input.bin`, verify:
 
 ```bash
 cmp /tmp/test.out /tmp/local_input.bin
 ```
 
-如果 push 用的是 synthetic `-s` 而不是 `-i`，直接看 Host 打印出来的 sample bytes 是否和填充值一致即可。
+If push used synthetic `-s`, check the host output for the fill-pattern bytes.

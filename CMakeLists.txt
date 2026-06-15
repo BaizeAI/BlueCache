@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Top-level CMake for nixl-doca-dma-proxy.
+# Top-level CMake for BlueCache.
 #
 # This project contains:
 #   - common/            : Host-DPU control channel library (CMake)
@@ -12,7 +12,7 @@
 #                          use scripts/patch_nixl.sh to inject it into a NIXL source tree.
 
 cmake_minimum_required(VERSION 3.18)
-project(nixl-doca-dma-proxy
+project(BlueCache
     VERSION 0.7.0
     LANGUAGES C CXX
 )

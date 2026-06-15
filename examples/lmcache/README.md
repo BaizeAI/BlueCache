@@ -1,4 +1,4 @@
-# LMCache KV-Cache Offload with NIXL DOCA DMA Proxy
+# LMCache KV-Cache Offload with BlueCache
 
 This directory contains the reference integration of LMCache with the NIXL `DOCA_DMA_PROXY` backend for GPU-DPU KV-cache offload.
 
@@ -53,7 +53,7 @@ LMCache offloads KV tensors from GPU HBM to DPU-local storage through NIXL. The 
 ## Step 1: Build and Install NIXL with the Plugin
 
 ```bash
-cd /path/to/nixl-doca-dma-proxy
+cd /path/to/BlueCache
 ./scripts/patch_nixl.sh /path/to/nixl-1.1.0-source
 cd /path/to/nixl-1.1.0-source
 meson setup build -Denable_plugins=DOCA_DMA_PROXY
@@ -68,7 +68,7 @@ The default install prefix is `/opt/nvidia/nvda_nixl`.
 On the BlueField DPU:
 
 ```bash
-cd /path/to/nixl-doca-dma-proxy/dpu-agent
+cd /path/to/BlueCache/dpu-agent
 ./build/dpu_dma_copy \
     -p 0000:03:00.0 \
     -m 2048 \
@@ -86,7 +86,7 @@ Use `-T` for TCP control mode, or omit it for DOCA Comch mode.
 The patch is generated from the LMCache `dev` branch against the `main` branch, which corresponds to the LMCache **v0.4.3** release.
 
 ```bash
-cd /path/to/nixl-doca-dma-proxy/examples/lmcache
+cd /path/to/BlueCache/examples/lmcache
 ./patch_lmcache.sh /path/to/LMCache
 ```
 
@@ -94,7 +94,7 @@ Or apply the patch manually:
 
 ```bash
 cd /path/to/LMCache
-patch -p1 < /path/to/nixl-doca-dma-proxy/examples/lmcache/lmcache_integration.patch
+patch -p1 < /path/to/BlueCache/examples/lmcache/lmcache_integration.patch
 ```
 
 If you want to regenerate the patch yourself:
@@ -111,7 +111,7 @@ If the patch fails due to upstream LMCache changes, review the rejected hunks (`
 Use the provided sample configuration:
 
 ```bash
-cp /path/to/nixl-doca-dma-proxy/examples/lmcache/lmcache-config.yaml /path/to/your/lmcache-config.yaml
+cp /path/to/BlueCache/examples/lmcache/lmcache-config.yaml /path/to/your/lmcache-config.yaml
 ```
 
 Edit the environment variables or values to match your environment:
