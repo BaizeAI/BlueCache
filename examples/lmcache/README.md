@@ -86,12 +86,14 @@ Use `-T` for TCP control mode, or omit it for DOCA Comch mode.
 The patch is generated from the LMCache `dev` branch against the `main` branch, which corresponds to the LMCache **v0.4.3** release.
 
 ```bash
+cd /path/to/nixl-doca-dma-proxy/examples/lmcache
+./patch_lmcache.sh /path/to/LMCache
+```
+
+Or apply the patch manually:
+
+```bash
 cd /path/to/LMCache
-
-# Verify you are on LMCache v0.4.3 / main
-git log --oneline -1
-
-# Apply the integration patch
 patch -p1 < /path/to/nixl-doca-dma-proxy/examples/lmcache/lmcache_integration.patch
 ```
 
