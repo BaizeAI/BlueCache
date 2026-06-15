@@ -112,8 +112,71 @@ See [`examples/python/README.md`](examples/python/README.md) for the full push/p
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Host plugin, DPU agent, control plane, and data plane design.
 - [`docs/LMCache_INTEGRATION.md`](docs/LMCache_INTEGRATION.md) — KV-cache offload reference architecture.
-- [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — Common build and runtime issues.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Build, test, and NIXL upstreaming workflow.
+
+Common build and runtime issues are covered in the **Troubleshooting** section below.
+
+## Troubleshooting
+
+### NIXL build fails with `fatal error: toml++/toml.hpp: No such file or directory`
+
+NIXL 1.1.0 uses `tomlplusplus` as a required dependency. If the telemetry plugin is enabled, the include path may not be propagated correctly.
+
+Disable telemetry plugins before building:
+
+```bash
+cd /path/to/nixl/source
+sed -i "s/^subdir('telemetry')/# subdir('telemetry')/" src/plugins/meson.build
+
+meson setup build --wipe -Denable_plugins=DOCA_DMA_PROXY
+ninja -C build
+```
+
+### `Could not find nvcc, please set CUDAToolkit_ROOT`
+
+The C++ examples require CUDA Toolkit. On a machine without CUDA, disable examples:
+
+```bash
+export DOCA_DIR=/opt/mellanox/doca
+export NIXL_ROOT=/opt/nvidia/nvda_nixl
+cmake .. -DBUILD_EXAMPLES=OFF
+make dpu_dma_copy
+```
+
+Or build the DPU agent directly from the `dpu-agent/` directory:
+
+```bash
+cd dpu-agent
+mkdir build && cd build
+cmake ..
+make dpu_dma_copy
+```
+
+### `DOCA_DMA_PROXY` plugin not found at runtime
+
+Set the plugin search path:
+
+```bash
+export LD_LIBRARY_PATH=/opt/nvidia/nvda_nixl/lib/plugins:$LD_LIBRARY_PATH
+```
+
+Or in Python/C++ code:
+
+```python
+agent.add_plugin_directory("/opt/nvidia/nvda_nixl/lib/plugins")
+```
+
+If NIXL was built with `-Dstatic_plugins=DOCA_DMA_PROXY`, the plugin is linked into `libnixl.so` and no search path is needed.
+
+### `doca_dma.h` not found
+
+DOCA SDK is not installed or `DOCA_DIR` is incorrect:
+
+```bash
+cmake .. -DDOCA_DIR=/opt/mellanox/doca
+```
+
+Verify that `/opt/mellanox/doca/include/doca_dma.h` exists.
 
 ## License
 

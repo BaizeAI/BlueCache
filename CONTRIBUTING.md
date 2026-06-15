@@ -94,10 +94,6 @@ When the plugin is ready for upstream NIXL:
 - Shell scripts: use `set -e`, quote variables, and prefer `#!/bin/bash`.
 - Keep the wire protocol in `common/include/dma_transfer.h` in sync between host plugin and DPU agent.
 
-## Troubleshooting
-
-See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for solutions to common build and runtime issues (e.g. missing `toml++/toml.hpp`, plugin not found at runtime, COMCH vs TCP fallback).
-
 ## Reporting Issues
 
 Please open issues with:
