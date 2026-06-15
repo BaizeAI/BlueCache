@@ -140,7 +140,7 @@ If built with `-Dstatic_plugins=DOCA_DMA_PROXY`, the plugin is linked into `libn
 
 **Symptom**
 
-Configuring the top-level CMake project on a machine without CUDA (or on the DPU) fails with:
+Configuring with `-DBUILD_EXAMPLES=ON` on a machine without CUDA fails with:
 
 ```text
 CMake Error at /usr/share/cmake/Modules/FindCUDAToolkit.cmake:675 (message):
@@ -151,22 +151,25 @@ Call Stack (most recent call first):
 
 **Cause**
 
-The C++ examples require CUDA Toolkit because they allocate GPU memory. By default `BUILD_EXAMPLES=ON`, and the old example CMakeLists required `CUDAToolkit` unconditionally.
+The C++ examples and the standalone host test tool require CUDA Toolkit because they allocate GPU memory. By default `BUILD_EXAMPLES=OFF`, but if you enable it without CUDA available, the example CMakeLists will skip gracefully; the error above only appears in older versions that used `REQUIRED`.
 
 **Solution**
 
-The example CMakeLists now skips gracefully when CUDA is missing. To avoid the error entirely, disable examples:
+DPU 上只编译 Agent，不要开 examples：
 
 ```bash
-cmake .. -DBUILD_EXAMPLES=OFF -DDOCA_DIR=/opt/mellanox/doca
+export DOCA_DIR=/opt/mellanox/doca
+export NIXL_ROOT=/opt/nvidia/nvda_nixl
+cmake .. -DBUILD_EXAMPLES=OFF
+make dpu_dma_copy
 ```
 
-Or, if building from the `dpu-agent/` directory directly (recommended for DPU builds):
+或者进入 `dpu-agent/` 目录直接编译（最推荐）：
 
 ```bash
 cd dpu-agent
 mkdir build && cd build
-cmake .. -DDOCA_DIR=/opt/mellanox/doca
+cmake ..
 make dpu_dma_copy
 ```
 

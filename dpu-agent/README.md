@@ -1,10 +1,11 @@
 # GPU <-> DPU DMA Copy
 
-> This directory is part of the [`nixl-doca-dma-proxy`](../) project. It contains the BlueField DPU agent and a standalone host test program.
+> This directory is part of the [`nixl-doca-dma-proxy`](../) project. It contains the BlueField DPU agent (`dpu_dma_copy`).
+>
+> 主机侧独立测试程序 `gpu_dma_copy` 已移到 [`examples/standalone/`](../examples/standalone/)。
 
-这个目录现在是 `nixl-doca-dma-proxy` 项目的一部分，包含 DPU 代理服务和主机侧独立测试程序：
+这个目录现在是 `nixl-doca-dma-proxy` 项目的一部分，包含 DPU 代理服务：
 
-- `gpu_dma_copy`: 运行在 host，负责导出 GPU buffer 并向 DPU 发控制请求
 - `dpu_dma_copy`: 运行在 BlueField DPU，负责导入 remote mmap 并执行 DOCA DMA
 
 支持两种方向：
@@ -45,21 +46,19 @@
 ├── CMakeLists.txt
 ├── README.md
 ├── include/
-│   ├── ctrl_channel.h
-│   ├── comch_ctrl.h
-│   ├── dma_transfer.h
-│   └── doca_device_utils.h
+│   ├── dpu_runtime.hpp
+│   ├── storage_backend.h
+│   └── dma_transfer.h -> ../common/include/dma_transfer.h
 ├── src/
 │   ├── dpu_dma_copy.c
-│   ├── gpu_dma_copy.cu
-│   ├── ctrl_channel.c
-│   ├── comch_ctrl.c
-│   └── doca_device_utils.c
+│   └── storage_backend.cpp
 └── scripts/
-    ├── build_host.sh
     ├── build_dpu.sh
-    └── preflight_check.sh
+    ├── preflight_check.sh
+    └── start_dpu_workers.sh
 ```
+
+共享的控制层代码（`ctrl_channel`、`comch_ctrl`、`doca_device_utils`、`app_log`）现在位于 [`common/`](../common/)。
 
 ## Requirements
 
@@ -80,9 +79,12 @@
 
 ## Build
 
-### Host
+### Host standalone test tool
+
+主机侧独立测试程序 `gpu_dma_copy` 现在在 [`examples/standalone/`](../examples/standalone/) 目录下：
 
 ```bash
+cd ../examples/standalone
 chmod +x scripts/build_host.sh
 ./scripts/build_host.sh
 ```
@@ -90,7 +92,7 @@ chmod +x scripts/build_host.sh
 产物：
 
 ```bash
-build-host/gpu_dma_copy
+examples/standalone/build-host/gpu_dma_copy
 ```
 
 ### DPU
@@ -104,6 +106,15 @@ chmod +x scripts/build_dpu.sh
 
 ```bash
 build-dpu/dpu_dma_copy
+```
+
+或者从项目顶层只编译 DPU Agent：
+
+```bash
+cd /path/to/nixl-doca-dma-proxy
+mkdir -p build && cd build
+cmake .. -DBUILD_EXAMPLES=OFF -DDOCA_DIR=/opt/mellanox/doca
+make dpu_dma_copy
 ```
 
 ## Run

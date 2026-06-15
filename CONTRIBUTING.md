@@ -22,10 +22,10 @@ Requirements:
 
 ```bash
 mkdir build && cd build
-cmake .. \
-    -DDOCA_DIR=/opt/mellanox/doca \
-    -DNIXL_ROOT=/opt/nvidia/nvda_nixl
-make -j$(nproc)
+export DOCA_DIR=/opt/mellanox/doca
+export NIXL_ROOT=/opt/nvidia/nvda_nixl
+cmake .. -DBUILD_EXAMPLES=OFF
+make -j$(nproc) dpu_dma_copy
 ```
 
 ## Patching NIXL with the Plugin
@@ -52,15 +52,26 @@ This patches NIXL, builds it, then builds the DPU agent and examples.
 
 ## Running Tests
 
-The standalone host test program is built by the DPU agent CMake when CUDA is available:
+### Standalone host test tool (no NIXL required)
 
 ```bash
+cd examples/standalone
+./scripts/build_host.sh
+
 # On DPU
-./build/dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
 
 # On Host
-./build/dpu-agent/gpu_dma_copy -o push -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -s 64
-./build/dpu-agent/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -O /tmp/test.out
+./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -s 64
+./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -O /tmp/test.out
+```
+
+### NIXL C++ example
+
+Build with `-DBUILD_EXAMPLES=ON` and run after the DPU agent is started:
+
+```bash
+./build/examples/cpp/nixl_doca_dma_proxy_example 0000:ba:00.0 /tmp/dpu_object.bin
 ```
 
 ## Upstreaming to NIXL

@@ -24,10 +24,13 @@ This gives a fast, software-transparent offload path that leverages the DPU's ab
 
 ```text
 .
-├── common/              # Shared host-DPU wire protocol
+├── common/              # Shared host-DPU control channel + wire protocol
 ├── nixl-plugin/         # NIXL backend plugin source (patch into NIXL)
 ├── dpu-agent/           # BlueField DPU proxy service
-├── examples/            # C++ example + LMCache reference architecture
+├── examples/
+│   ├── cpp/             # NIXL C++ example
+│   ├── standalone/      # Standalone host test tool (no NIXL required)
+│   └── lmcache/         # KV-cache offload reference architecture
 ├── scripts/             # patch_nixl.sh, build helpers
 └── docs/                # Architecture and integration docs
 ```
@@ -41,9 +44,10 @@ On the BlueField DPU:
 ```bash
 # Ensure NIXL is installed (the DPU agent uses NIXL storage backends)
 export NIXL_ROOT=/opt/nvidia/nvda_nixl
+export DOCA_DIR=/opt/mellanox/doca
 
 mkdir build && cd build
-cmake .. -DDOCA_DIR=/opt/mellanox/doca
+cmake .. -DBUILD_EXAMPLES=OFF
 make -j$(nproc) dpu_dma_copy
 ```
 
@@ -84,7 +88,7 @@ init.customParams = &params;
 nixlBackendEngine *engine = new nixlDocaDmaProxyEngine(&init);
 ```
 
-See `examples/cpp/` for a complete program and `docs/ARCHITECTURE.md` for design details.
+See [`examples/cpp/`](examples/cpp/) for a NIXL example and [`examples/standalone/`](examples/standalone/) for a standalone host test tool that does not require NIXL. Architecture details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Documentation
 
