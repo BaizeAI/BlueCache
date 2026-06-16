@@ -5,7 +5,7 @@
 #
 # This project contains:
 #   - common/            : Host-DPU control channel library (CMake)
-#   - dpu-agent/         : BlueField DPU proxy service (CMake)
+#   - blue-cache/        : BlueField DPU proxy service (CMake)
 #   - examples/cpp/      : NIXL C++ example (CMake)
 #   - examples/standalone: Standalone host test tool (CMake)
 #   - nixl-plugin/       : NIXL backend plugin source. It is NOT built here directly;
@@ -29,7 +29,7 @@ option(BUILD_EXAMPLES  "Build host-side examples (C++ NIXL example + standalone 
 add_subdirectory(common)
 
 if(BUILD_DPU_AGENT)
-    add_subdirectory(dpu-agent)
+    add_subdirectory(blue-cache)
 endif()
 
 if(BUILD_EXAMPLES)

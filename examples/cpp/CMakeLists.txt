@@ -22,13 +22,13 @@ endif()
 
 include_directories(${NIXL_INCLUDE_DIR})
 
-add_executable(nixl_doca_dma_proxy_example nixl_doca_dma_proxy_example.cpp)
-target_link_libraries(nixl_doca_dma_proxy_example
+add_executable(nixl_blue_cache_example nixl_blue_cache_example.cpp)
+target_link_libraries(nixl_blue_cache_example
     CUDA::cudart
     ${NIXL_LIBRARY}
     ${NIXL_BUILD_LIBRARY}
 )
-set_target_properties(nixl_doca_dma_proxy_example PROPERTIES
+set_target_properties(nixl_blue_cache_example PROPERTIES
     BUILD_RPATH "${NIXL_ROOT}/lib;${NIXL_ROOT}/lib64"
     INSTALL_RPATH "${NIXL_ROOT}/lib;${NIXL_ROOT}/lib64"
 )

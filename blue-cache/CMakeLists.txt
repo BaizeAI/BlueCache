@@ -4,7 +4,7 @@
 # BlueField DPU Agent for BlueCache.
 #
 # Builds:
-#   - dpu_dma_copy : DPU-side service (requires DOCA + NIXL)
+#   - blue-cache : DPU-side service (requires DOCA + NIXL)
 
 cmake_minimum_required(VERSION 3.18)
 
@@ -66,13 +66,13 @@ endif()
 
 include_directories(${NIXL_INCLUDE_DIR})
 
-add_executable(dpu_dma_copy
-    src/dpu_dma_copy.c
+add_executable(blue-cache
+    src/blue_cache_agent.c
     src/storage_backend.cpp
 )
-set_source_files_properties(src/dpu_dma_copy.c PROPERTIES LANGUAGE CXX)
-target_link_libraries(dpu_dma_copy
-    doca_dma_proxy_common
+set_source_files_properties(src/blue_cache_agent.c PROPERTIES LANGUAGE CXX)
+target_link_libraries(blue-cache
+    blue_cache_common
     ${DOCA_DMA_LIB}
     ${DOCA_COMMON_LIB}
     ${DOCA_COMCH_LIB}
@@ -80,8 +80,8 @@ target_link_libraries(dpu_dma_copy
     ${NIXL_BUILD_LIBRARY}
     pthread
 )
-target_compile_options(dpu_dma_copy PRIVATE -Wall -Wextra)
-set_target_properties(dpu_dma_copy PROPERTIES
+target_compile_options(blue-cache PRIVATE -Wall -Wextra)
+set_target_properties(blue-cache PROPERTIES
     BUILD_RPATH "${NIXL_ROOT}/lib;${NIXL_ROOT}/lib64"
     INSTALL_RPATH "${NIXL_ROOT}/lib;${NIXL_ROOT}/lib64"
 )

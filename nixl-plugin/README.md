@@ -1,4 +1,4 @@
-# BlueCache NIXL Plugin (DOCA_DMA_PROXY)
+# BlueCache NIXL Plugin (BLUE_CACHE)
 
 > This plugin is part of [BlueCache](https://github.com/BaizeAI/BlueCache). It is designed to be upstreamed to the NIXL main repository via the `scripts/patch_nixl.sh` helper.
 
@@ -33,7 +33,7 @@ Key characteristics:
 The plugin is built conditionally. Enable it with:
 
 ```bash
-meson setup build -Denable_plugins=DOCA_DMA_PROXY
+meson setup build -Denable_plugins=BLUE_CACHE
 ```
 
 If DOCA is not found, the plugin is silently skipped (`required: false`).
@@ -46,7 +46,7 @@ If DOCA is not found, the plugin is silently skipped (`required: false`).
 |-----------|------|----------|---------|-------------|
 | `host_pci` | string | Yes | — | Host-side BlueField PCI address, e.g. `0000:ba:00.0` |
 | `ctrl_mode` | string | No | `auto` | Control channel: `comch`, `tcp`, or `auto` |
-| `service_name` | string | No | `gpu_dpu_dma_copy` | DOCA Comch service name |
+| `service_name` | string | No | `blue-cache` | DOCA Comch service name |
 | `dpu_host` | string | No* | — | DPU IP for TCP mode (required if `ctrl_mode=tcp`) |
 | `port` | int | No | `18517` | TCP port for control channel |
 | `gpu_id` | int | No | `0` | GPU device ID for PCI affinity lookup |
@@ -68,10 +68,10 @@ params["gpu_id"] = "0";
 
 nixlBackendInitParams init;
 init.localAgent = "my_agent";
-init.type = "DOCA_DMA_PROXY";
+init.type = "BLUE_CACHE";
 init.customParams = &params;
 
-nixlBackendEngine *engine = new nixlDocaDmaProxyEngine(&init);
+nixlBackendEngine *engine = new nixlBlueCacheEngine(&init);
 if (engine->getInitErr()) {
     // handle initialization failure
 }
@@ -94,23 +94,23 @@ engine->registerMem(obj, OBJ_SEG, obj_md);
 // ... prepXfer / postXfer / checkXfer ...
 ```
 
-## DPU Agent
+## blue-cache
 
-This plugin requires a companion DPU agent running on the BlueField DPU. The agent is maintained in the same project under [`dpu-agent/`](../dpu-agent/).
+This plugin requires a companion DPU agent running on the BlueField DPU. The agent is maintained in the same project under [`blue-cache/`](../blue-cache/).
 
 The agent receives transfer requests from this plugin via the control channel, executes DOCA DMA operations, and delegates final storage delivery to its own NIXL backends (e.g. `POSIX`, `OBJ`).
 
-### Quick Start (DPU Agent)
+### Quick Start (blue-cache)
 
 ```bash
 # On DPU
-dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+blue-cache -p 0000:03:00.0 -m 256 -q 4
 
 # On Host (COMCH mode)
-gpu_dma_copy -o push -p 0000:ba:00.0 -g 0 -f /dpu/path -s 64
+blue-cache-host -o push -p 0000:ba:00.0 -g 0 -f /dpu/path -s 64
 
 # On Host (TCP fallback)
-gpu_dma_copy -o push -p 0000:ba:00.0 -g 0 -f /dpu/path -s 64 -T <DPU_IP>
+blue-cache-host -o push -p 0000:ba:00.0 -g 0 -f /dpu/path -s 64 -T <DPU_IP>
 ```
 
 ## Notes

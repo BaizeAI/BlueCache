@@ -15,31 +15,31 @@
 # limitations under the License.
 
 """
-DOCA_DMA_PROXY NIXL Plugin Python Example (with Batch Transfer Support)
+BLUE_CACHE NIXL Plugin Python Example (with Batch Transfer Support)
 
 Demonstrates Host GPU <-> DPU file transfer via NIXL Python API using
- the DOCA_DMA_PROXY backend (COMCH or TCP control channel).
+ the BLUE_CACHE backend (COMCH or TCP control channel).
 
 Supports both single-file and batched multi-segment transfers.
 
 Usage:
     # Single push (Host GPU -> DPU file)
-    python nixl_doca_dma_proxy_example.py -o push -p 0000:1a:00.0 -f /tmp/test.bin -s 64 -g 0
+    python nixl_blue_cache_example.py -o push -p 0000:1a:00.0 -f /tmp/test.bin -s 64 -g 0
 
     # Batch push (Host GPU -> DPU multiple files)
-    python nixl_doca_dma_proxy_example.py -o push -p 0000:1a:00.0 -f /tmp/test.bin -s 64 -g 0 --batch-size 8
+    python nixl_blue_cache_example.py -o push -p 0000:1a:00.0 -f /tmp/test.bin -s 64 -g 0 --batch-size 8
 
     # Single pull (DPU file -> Host GPU)
-    python nixl_doca_dma_proxy_example.py -o pull -p 0000:1a:00.0 -f /tmp/test.bin -g 0
+    python nixl_blue_cache_example.py -o pull -p 0000:1a:00.0 -f /tmp/test.bin -g 0
 
     # Batch pull (DPU multiple files -> Host GPU)
-    python nixl_doca_dma_proxy_example.py -o pull -p 0000:1a:00.0 -f /tmp/test.bin -g 0 --batch-size 8
+    python nixl_blue_cache_example.py -o pull -p 0000:1a:00.0 -f /tmp/test.bin -g 0 --batch-size 8
 
 Requirements:
     - nixl python package installed (pip install nixl[cu12] or cu13)
     - PyTorch with CUDA support
     - DOCA 3.3 runtime on the host
-    - DPU side running dpu_dma_copy daemon
+    - DPU side running blue-cache daemon
 """
 
 import argparse
@@ -55,7 +55,7 @@ logger = get_logger(__name__)
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="NIXL DOCA_DMA_PROXY Python Example")
+    parser = argparse.ArgumentParser(description="NIXL BLUE_CACHE Python Example")
     parser.add_argument("-o", "--mode", required=True, choices=["push", "pull"],
                         help="Transfer mode: push or pull")
     parser.add_argument("-p", "--host-pci", required=True,
@@ -79,8 +79,8 @@ def parse_args():
                         help="DPU IP for TCP mode (e.g., 192.168.100.2)")
     parser.add_argument("-P", "--port", type=int, default=18517,
                         help="TCP port (default: 18517)")
-    parser.add_argument("-S", "--service-name", default="gpu_dpu_dma_copy",
-                        help="COMCH service name (default: gpu_dpu_dma_copy)")
+    parser.add_argument("-S", "--service-name", default="blue-cache",
+                        help="COMCH service name (default: blue-cache)")
     parser.add_argument("-O", "--output",
                         help="Output file path for pull mode (default: /tmp/test_pulled.bin)")
     parser.add_argument("-b", "--batch-size", type=int, default=1,
@@ -102,7 +102,7 @@ def main():
     agent_name = "test_doca_dma_agent_py"
 
     logger.info("=" * 60)
-    logger.info("NIXL DOCA_DMA_PROXY Python Example")
+    logger.info("NIXL BLUE_CACHE Python Example")
     logger.info("Mode: %s  Batch: %d  Host PCI: %s  GPU: %d",
                 args.mode, batch_size, args.host_pci, args.gpu_id)
     if is_push:
@@ -126,15 +126,15 @@ def main():
     # 2. Check plugin availability
     # ------------------------------------------------------------------
     plugins = agent.get_plugin_list()
-    if "DOCA_DMA_PROXY" not in plugins:
-        logger.error("DOCA_DMA_PROXY plugin not available. Plugins: %s", plugins)
+    if "BLUE_CACHE" not in plugins:
+        logger.error("BLUE_CACHE plugin not available. Plugins: %s", plugins)
         sys.exit(1)
-    logger.info("DOCA_DMA_PROXY plugin available")
+    logger.info("BLUE_CACHE plugin available")
 
     # ------------------------------------------------------------------
     # 3. Create backend
     # ------------------------------------------------------------------
-    logger.info("[2] Creating DOCA_DMA_PROXY backend...")
+    logger.info("[2] Creating BLUE_CACHE backend...")
     backend_params = {
         "host_pci": args.host_pci,
         "gpu_id": str(args.gpu_id),
@@ -145,7 +145,7 @@ def main():
         backend_params["dpu_host"] = args.dpu_host
         backend_params["port"] = str(args.port)
 
-    agent.create_backend("DOCA_DMA_PROXY", backend_params)
+    agent.create_backend("BLUE_CACHE", backend_params)
     logger.info("Backend created successfully")
 
     # ------------------------------------------------------------------
@@ -192,7 +192,7 @@ def main():
     # 5. Register VRAM (single registration for the whole buffer)
     # ------------------------------------------------------------------
     logger.info("[4] Registering GPU memory...")
-    vram_reg = agent.register_memory(gpu_buffer, backends=["DOCA_DMA_PROXY"])
+    vram_reg = agent.register_memory(gpu_buffer, backends=["BLUE_CACHE"])
     if not vram_reg:
         logger.error("Failed to register VRAM")
         sys.exit(1)
@@ -213,7 +213,7 @@ def main():
         obj_reg = agent.register_memory(
             [(0, seg_size, 0, dpu_path)],
             "OBJ",
-            backends=["DOCA_DMA_PROXY"],
+            backends=["BLUE_CACHE"],
         )
         if not obj_reg:
             logger.error("Failed to register OBJ: %s", dpu_path)
@@ -228,7 +228,7 @@ def main():
     try:
         resp = agent.query_memory(
             [(0, 0, 0, dpu_paths[0])],
-            "DOCA_DMA_PROXY",
+            "BLUE_CACHE",
             mem_type="OBJ",
         )
         if resp and resp[0] is not None:
@@ -324,9 +324,9 @@ def main():
     # ------------------------------------------------------------------
     logger.info("[9] Cleaning up...")
     agent.release_xfer_handle(xfer_handle)
-    agent.deregister_memory(vram_reg, backends=["DOCA_DMA_PROXY"])
+    agent.deregister_memory(vram_reg, backends=["BLUE_CACHE"])
     for obj_reg in obj_regs:
-        agent.deregister_memory(obj_reg, backends=["DOCA_DMA_PROXY"])
+        agent.deregister_memory(obj_reg, backends=["BLUE_CACHE"])
     del gpu_buffer
     logger.info("Cleanup complete")
 

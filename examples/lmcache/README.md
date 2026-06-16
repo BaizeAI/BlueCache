@@ -1,11 +1,11 @@
 # LMCache KV-Cache Offload with BlueCache
 
-This directory contains the reference integration of LMCache with the NIXL `DOCA_DMA_PROXY` backend for GPU-DPU KV-cache offload.
+This directory contains the reference integration of LMCache with the NIXL `BLUE_CACHE` backend for GPU-DPU KV-cache offload.
 
 It includes:
 
-- `lmcache_integration.patch` — Patches needed on top of LMCache v0.4.3 to enable the `DOCA_DMA_PROXY` storage backend.
-- `lmcache-config.yaml` — Sample LMCache configuration for the `DOCA_DMA_PROXY` backend.
+- `lmcache_integration.patch` — Patches needed on top of LMCache v0.4.3 to enable the `BLUE_CACHE` storage backend.
+- `lmcache-config.yaml` — Sample LMCache configuration for the `BLUE_CACHE` backend.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ It includes:
 ┌─────────────────────────────────────────────────────────────────────┐
 │  Host                                                               │
 │  ┌─────────────┐    ┌─────────────┐    ┌─────────────────────────┐ │
-│  │ vLLM /      │───▶│   LMCache   │───▶│ NIXL + DOCA_DMA_PROXY   │ │
+│  │ vLLM /      │───▶│   LMCache   │───▶│ NIXL + BLUE_CACHE       │ │
 │  │ SGLang      │    │  Engine     │    │  - export GPU mmap      │ │
 │  │             │◀───│             │◀───│  - send control request │ │
 │  └─────────────┘    └─────────────┘    └─────────────────────────┘ │
@@ -26,7 +26,7 @@ It includes:
 ┌───────────────────┼──────────────────────────┼──────────────────────┐
 │  BlueField DPU    │                          ▼                      │
 │                   │                   ┌─────────────────────────┐   │
-│                   │                   │   dpu_dma_copy agent    │   │
+│                   │                   │   blue-cache agent      │   │
 │                   │                   │  - import remote mmap   │   │
 │                   │                   │  - run DOCA DMA         │   │
 │                   │                   │  - POSIX storage backend│   │
@@ -46,7 +46,7 @@ LMCache offloads KV tensors from GPU HBM to DPU-local storage through NIXL. The 
 ## Prerequisites
 
 - LMCache v0.4.3 source code
-- NIXL v1.1.0 built with the `DOCA_DMA_PROXY` plugin
+- NIXL v1.1.0 built with the `BLUE_CACHE` plugin
 - BlueField DPU with DOCA runtime
 - Host with NVIDIA GPU, DOCA host package, and `nvidia-peermem` loaded
 
@@ -56,20 +56,20 @@ LMCache offloads KV tensors from GPU HBM to DPU-local storage through NIXL. The 
 cd /path/to/BlueCache
 ./scripts/patch_nixl.sh /path/to/nixl-1.1.0-source
 cd /path/to/nixl-1.1.0-source
-meson setup build -Denable_plugins=DOCA_DMA_PROXY
+meson setup build -Denable_plugins=BLUE_CACHE
 ninja -C build
 sudo ninja -C build install
 ```
 
 The default install prefix is `/opt/nvidia/nvda_nixl`.
 
-## Step 2: Start the DPU Agent
+## Step 2: Start blue-cache
 
 On the BlueField DPU:
 
 ```bash
-cd /path/to/BlueCache/dpu-agent
-./build/dpu_dma_copy \
+cd /path/to/BlueCache/blue-cache
+./build/blue-cache \
     -p 0000:03:00.0 \
     -m 2048 \
     -q 64 \
@@ -90,22 +90,6 @@ cd /path/to/BlueCache/examples/lmcache
 ./patch_lmcache.sh /path/to/LMCache
 ```
 
-Or apply the patch manually:
-
-```bash
-cd /path/to/LMCache
-patch -p1 < /path/to/BlueCache/examples/lmcache/lmcache_integration.patch
-```
-
-If you want to regenerate the patch yourself:
-
-```bash
-cd /path/to/LMCache
-git diff main dev > lmcache_integration.patch
-```
-
-If the patch fails due to upstream LMCache changes, review the rejected hunks (`*.rej`) and adjust manually. The patch is specifically against **v0.4.3**; newer LMCache versions may require manual adaptation.
-
 ## Step 4: Configure LMCache
 
 Use the provided sample configuration:
@@ -121,7 +105,7 @@ Edit the environment variables or values to match your environment:
 | `LMCACHE_NIXL_BUFFER_SIZE` | GPU staging buffer size in bytes. Must be aligned to `chunk_size * kv_shape_bytes`. |
 | `LMCACHE_HOST_PCI` | Host-side BlueField PCI address, e.g. `0000:ba:00.0` |
 | `chunk_size` | KV cache chunk size (tokens) |
-| `nixl_backend` | Must be `DOCA_DMA_PROXY` |
+| `nixl_backend` | Must be `BLUE_CACHE` |
 | `nixl_backend_params.ctrl_mode` | `comch` or `tcp` |
 | `nixl_backend_params.dpu_host` | DPU IP when `ctrl_mode=tcp` |
 | `nixl_backend_params.port` | TCP port when `ctrl_mode=tcp` |
@@ -153,7 +137,7 @@ The exact vLLM launch command depends on the LMCache and vLLM versions. Refer to
 1. **Write (GPU → DPU storage)**
    - vLLM generates KV tensors in GPU HBM.
    - LMCache evicts cold chunks to the NIXL storage backend.
-   - The `DOCA_DMA_PROXY` backend exports the GPU buffer and sends a batched request to the DPU agent.
+   - The `BLUE_CACHE` backend exports the GPU buffer and sends a batched request to the DPU agent.
    - The DPU agent imports the GPU mmap and DMAs chunks into its staging buffer.
    - The DPU agent writes chunks to local storage via its POSIX backend.
 
@@ -185,7 +169,7 @@ Disable telemetry plugins:
 ```bash
 cd /path/to/nixl-1.1.0-source
 sed -i "s/^subdir('telemetry')/# subdir('telemetry')/" src/plugins/meson.build
-meson setup build --wipe -Denable_plugins=DOCA_DMA_PROXY
+meson setup build --wipe -Denable_plugins=BLUE_CACHE
 ninja -C build
 ```
 
@@ -193,12 +177,12 @@ ninja -C build
 
 If LMCache has diverged from v0.4.3, apply the patch manually by reviewing the changes in `lmcache_integration.patch`. The main integration points are:
 
-- `lmcache/v1/storage_backend/nixl_storage_backend.py` — adds `DOCA_DMA_PROXY` backend support
+- `lmcache/v1/storage_backend/nixl_storage_backend.py` — adds `BLUE_CACHE` backend support
 - `lmcache/v1/cache_engine.py` — lookup/logic adjustments
 - `lmcache/v1/memory_management.py` — memory allocator adjustments for NIXL buffers
 
 ## References
 
 - [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md) — Backend design details.
-- [`dpu-agent/README.md`](../../dpu-agent/README.md) — DPU agent usage.
+- [`blue-cache/README.md`](../../blue-cache/README.md) — DPU agent usage.
 - [`examples/python/`](../python/) — Standalone NIXL Python example without LMCache.

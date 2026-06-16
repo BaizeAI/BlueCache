@@ -32,7 +32,7 @@ index 657abac..9ebf5d0 100644
      def validate_nixl_backend(dynamic_storage: bool, backend: str, device: str):
          if dynamic_storage:  # For now only supports OBJ backend
 -            if backend in ("OBJ",):
-+            if backend in ("OBJ", "DOCA_DMA_PROXY"):
++            if backend in ("OBJ", "BLUE_CACHE"):
                  return device == "cpu" or device == "cuda"
              else:
                  return False
@@ -93,7 +93,7 @@ index 657abac..9ebf5d0 100644
  
  class NixlDynamicStorageAgent(NixlStorageAgent):
 +    """
-+    Dynamic storage agent for NIXL OBJ/DOCA_DMA_PROXY backends.
++    Dynamic storage agent for NIXL OBJ/BLUE_CACHE backends.
 +
 +    Workaround for NIXL populate bug with frequent register/deregister:
 +    - Uses globally unique device_id per registration to avoid base conflicts
@@ -111,7 +111,7 @@ index 657abac..9ebf5d0 100644
  
          if backend == "OBJ":
              self.mem_type = "OBJ"
-+        elif backend == "DOCA_DMA_PROXY":
++        elif backend == "BLUE_CACHE":
 +            self.mem_type = "OBJ"
          else:
              # Already validated in validate_nixl_backend
@@ -281,7 +281,7 @@ index e55ce86..c47cba7 100644
 +        elif "LocalCPUBackend" in self.storage_backends:
              allocator_backend = self.storage_backends["LocalCPUBackend"]
 +        elif "NixlStorageBackend" in self.storage_backends:
-+            # NIXL backend (e.g., DOCA_DMA_PROXY) is itself an allocator
++            # NIXL backend (e.g., BLUE_CACHE) is itself an allocator
 +            allocator_backend = self.storage_backends["NixlStorageBackend"]
 +        else:
 +            # Fallback: find any available AllocatorBackendInterface

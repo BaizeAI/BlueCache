@@ -1,5 +1,5 @@
 /*
- * gpu_dma_copy.cu - Minimal host-side GPU DMA copy client
+ * blue_cache_host.cu - BlueCache host-side standalone test client
  *
  * Supported flows:
  *   1. push: host GPU -> DPU file
@@ -25,7 +25,7 @@ extern "C" {
 #include "doca_device_utils.h"
 }
 
-#define DEFAULT_SERVICE_NAME "gpu_dpu_dma_copy"
+#define DEFAULT_SERVICE_NAME "blue-cache"
 
 #define CUDA_CHECK(call)                                                                  \
 	do {                                                                                  \
@@ -215,7 +215,7 @@ static void usage(const char *prog)
 int main(int argc, char **argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-		printf("%s\n", DOCA_DMA_PROXY_VERSION);
+		printf("%s\n", BLUE_CACHE_VERSION);
 		return EXIT_SUCCESS;
 	}
 
@@ -286,7 +286,7 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	APP_LOG_INFO("[HOST] doca-dma-proxy %s", DOCA_DMA_PROXY_VERSION);
+	APP_LOG_INFO("[HOST] blue-cache-host %s", BLUE_CACHE_VERSION);
 
 	CUDA_CHECK(cudaSetDevice(gpu_id));
 	{

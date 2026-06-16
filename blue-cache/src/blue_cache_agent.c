@@ -1,5 +1,5 @@
 /*
- * dpu_dma_copy.c - Minimal DPU-side DMA copy service (Memory-backed version)
+ * blue_cache_agent.c - BlueCache DPU-side agent service (Memory-backed version)
  *
  * Control plane: DOCA Comch
  * Data plane: DOCA DMA with remote mmap import
@@ -41,7 +41,7 @@
 
 #define DEFAULT_STAGE_MIB 256ULL
 #define DEFAULT_QUEUE_DEPTH 4U
-#define DEFAULT_SERVICE_NAME "gpu_dpu_dma_copy"
+#define DEFAULT_SERVICE_NAME "blue-cache"
 
 struct transfer_stats {
 	double dma_seconds;
@@ -1231,7 +1231,7 @@ static void usage(const char *prog)
 int main(int argc, char **argv)
 {
 	if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-		printf("%s\n", DOCA_DMA_PROXY_VERSION);
+		printf("%s\n", BLUE_CACHE_VERSION);
 		return EXIT_SUCCESS;
 	}
 
@@ -1346,7 +1346,7 @@ int main(int argc, char **argv)
 	}
 
 	APP_LOG_INFO("===========================================");
-	APP_LOG_INFO("  Minimal DPU DMA Copy Server  %s         ", DOCA_DMA_PROXY_VERSION);
+	APP_LOG_INFO("  BlueCache DPU Agent          %s         ", BLUE_CACHE_VERSION);
 	APP_LOG_INFO("===========================================");
 	APP_LOG_INFO("[DPU] PCI: %s", pci_addr);
 	APP_LOG_INFO("[DPU] Stage buffer: %" PRIu64 " MiB", stage_mib);

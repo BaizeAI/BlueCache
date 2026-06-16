@@ -27,8 +27,8 @@ set(COMMON_SOURCES
 
 set(COMMON_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include PARENT_SCOPE)
 
-add_library(doca_dma_proxy_common STATIC ${COMMON_SOURCES})
-target_include_directories(doca_dma_proxy_common
+add_library(blue_cache_common STATIC ${COMMON_SOURCES})
+target_include_directories(blue_cache_common
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${DOCA_INCLUDE_DIR}
