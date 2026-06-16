@@ -23,7 +23,7 @@ The BlueCache backend moves the offload path to the BlueField DPU. The DPU's ARM
 │  └──────────┘     └────────┬────────┘  │
 │                            │          │
 │  ┌─────────────────────────┘          │
-│  │ NIXL DOCA_DMA_PROXY plugin         │
+│  │ NIXL BLUE_CACHE plugin             │
 │  │  - host_pci = 0000:ba:00.0         │
 │  │  - gpu_id   = 0                    │
 │  └─────────────────────────────────────┘
@@ -36,7 +36,7 @@ The BlueCache backend moves the offload path to the BlueField DPU. The DPU's ARM
 │ BlueField DPU     │                    │
 │                   ▼                    │
 │          ┌─────────────────┐           │
-│          │ dpu_dma_copy    │           │
+│          │ blue-cache      │           │
 │          │ agent           │           │
 │          └────────┬────────┘           │
 │                   │                    │
@@ -64,12 +64,12 @@ On the host, patch and build NIXL:
 cd BlueCache
 ./scripts/patch_nixl.sh /path/to/nixl/source
 cd /path/to/nixl/source
-meson setup build -Denable_plugins=DOCA_DMA_PROXY
+meson setup build -Denable_plugins=BLUE_CACHE
 ninja -C build
 ninja -C build install
 ```
 
-### 2. Start the DPU Agent
+### 2. Start blue-cache
 
 On the BlueField DPU:
 
@@ -77,27 +77,27 @@ On the BlueField DPU:
 cd BlueCache
 mkdir build && cd build
 cmake .. -DDOCA_DIR=/opt/mellanox/doca -DNIXL_ROOT=/opt/nvidia/nvda_nixl
-make dpu_dma_copy
+make blue-cache
 
-./dpu-agent/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./blue-cache/blue-cache -p 0000:03:00.0 -m 256 -q 4
 ```
 
 Use `-T` for TCP control mode if DOCA Comch is not configured.
 
 ### 3. Configure LMCache
 
-In the LMCache configuration, select NIXL as the transfer backend and point it to the DOCA_DMA_PROXY plugin:
+In the LMCache configuration, select NIXL as the transfer backend and point it to the BLUE_CACHE plugin:
 
 ```yaml
 # LMCache configuration example
 cache_backend: nixl
 nixl:
-  plugin: DOCA_DMA_PROXY
+  plugin: BLUE_CACHE
   plugin_params:
     host_pci: "0000:ba:00.0"
     gpu_id: "0"
     ctrl_mode: "auto"   # or "comch" / "tcp"
-    service_name: "gpu_dpu_dma_copy"
+    service_name: "blue-cache"
 ```
 
 When `ctrl_mode` is `tcp`, also provide `dpu_host` and `port`.

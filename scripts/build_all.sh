@@ -30,9 +30,9 @@ if [ -n "$NIXL_SRC" ]; then
     "$SCRIPT_DIR/patch_nixl.sh" "$NIXL_SRC"
 
     echo ""
-    echo "=== Building NIXL with DOCA_DMA_PROXY plugin ==="
+    echo "=== Building NIXL with BLUE_CACHE plugin ==="
     if [ ! -d "$NIXL_SRC/build" ]; then
-        meson setup "$NIXL_SRC/build" -Denable_plugins=DOCA_DMA_PROXY "$NIXL_SRC"
+        meson setup "$NIXL_SRC/build" -Denable_plugins=BLUE_CACHE "$NIXL_SRC"
     fi
     ninja -C "$NIXL_SRC/build"
     echo "[OK] NIXL build complete"
@@ -52,6 +52,6 @@ make -j"$(nproc)"
 echo ""
 echo "============================================================"
 echo "Build complete."
-echo "  DPU agent:  $PROJECT_DIR/build/dpu-agent/dpu_dma_copy"
+echo "  DPU agent:  $PROJECT_DIR/build/blue-cache/blue-cache"
 echo "  Examples:   $PROJECT_DIR/build/examples/cpp/"
 echo "============================================================"

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Apply the DOCA_DMA_PROXY LMCache integration patch to an LMCache v0.4.3 source tree.
+# Apply the BLUE_CACHE LMCache integration patch to an LMCache v0.4.3 source tree.
 #
 # Usage:
 #   ./patch_lmcache.sh /path/to/lmcache/source
@@ -47,8 +47,7 @@ echo "Patch file: $PATCH_FILE"
 echo ""
 
 # Check if patch is already applied by looking for a known marker.
-# The dev branch adds DOCA_DMA_PROXY validation in nixl_storage_backend.py.
-if grep -q "DOCA_DMA_PROXY" "${LMCACHE_SRC}/lmcache/v1/storage_backend/nixl_storage_backend.py" 2>/dev/null; then
+if grep -q "BLUE_CACHE" "${LMCACHE_SRC}/lmcache/v1/storage_backend/nixl_storage_backend.py" 2>/dev/null; then
     echo "It looks like the patch has already been applied. Skipping."
     exit 0
 fi

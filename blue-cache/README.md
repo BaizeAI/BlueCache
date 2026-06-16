@@ -1,41 +1,62 @@
-# DPU Agent (`dpu_dma_copy`)
+# blue-cache
 
-The `dpu_dma_copy` executable is the BlueField DPU agent. It runs on the DPU and executes DOCA DMA operations requested by the host. The matching host-side test client is in [`examples/standalone/`](../examples/standalone/).
+`blue-cache` is the DPU-side agent of [BlueCache](../README.md). It runs on the BlueField DPU ARM cores and executes DOCA DMA operations requested by the host-side NIXL `BLUE_CACHE` plugin.
 
-For a full project overview, see the [root README](../README.md).
+The matching standalone host test client (no NIXL required) is in [`examples/standalone/`](../examples/standalone/).
 
 ## Overview
 
-`dpu_dma_copy` runs on the BlueField DPU and provides a simple request/response service for GPU↔DPU DMA transfers:
+`blue-cache` provides a simple request/response service for GPU↔DPU DMA transfers:
 
-- **Push**: Host GPU → file on the DPU
-- **Pull**: File on the DPU → Host GPU
+- **Push**: Host GPU → DPU-local object or file.
+- **Pull**: DPU-local object or file → Host GPU.
 
-Control plane:
+It works together with the host-side NIXL plugin:
 
-- **COMCH mode** (default): uses DOCA Comch; no routable DPU IP required.
-- **TCP mode** (`-T`): fallback using plain TCP socket on port `18517`.
+- Host application (e.g. LMCache) uses NIXL with the `BLUE_CACHE` backend.
+- The `BLUE_CACHE` backend registers GPU buffers as `VRAM_SEG`, exports them over PCIe via DOCA DMA, and forwards transfer requests to `blue-cache` over the control channel.
+- `blue-cache` imports the remote GPU mmap, runs chunked DMA into a DPU-side staging buffer, and delegates final storage I/O to its pluggable storage backends.
 
-Data plane uses DOCA DMA with `doca_mmap_export_pci()` / `doca_mmap_create_from_export()`.
+### Control plane
+
+- **COMCH mode** (default): uses DOCA Communication Channel; no routable DPU IP required.
+- **TCP mode** (`-T`): fallback using a plain TCP socket on port `18517`.
+
+### Data plane
+
+DOCA DMA with `doca_mmap_export_pci()` (host) / `doca_mmap_create_from_export()` (DPU).
+
+### Storage backends
+
+`blue-cache` can land data in multiple tiers through its storage backend abstraction (`storage_backend.cpp`):
+
+| Backend | NIXL Segment | Tier | Description |
+|---|---|---|---|
+| `posix` | `FILE_SEG` | DPU-local | POSIX files on DPU-local storage. |
+| `xdfs` | `OBJ_SEG` | Remote Storage | Object storage via XDFS. |
+| `xdfs_kv` | `OBJ_SEG` | Remote Storage | Object storage with key validation via XDFS. |
+
+Select the backend with the `-b` option. The default is `posix`.
 
 ## Design
 
-The DPU agent provides the core pieces needed for host-driven DMA:
+`blue-cache` provides the core pieces needed for host-driven DMA offload:
 
 - One persistent staging buffer allocated at startup and reused across transfers.
 - Chunked DMA pipeline so a single transfer does not have to fit in one task.
 - Control-plane abstraction (`ctrl_channel`) supporting both COMCH and TCP backends.
+- Pluggable storage backend for DPU-local files or remote object stores.
 - Shared control-plane utilities (`app_log`, `ctrl_channel`, `comch_ctrl`, `doca_device_utils`) in [`common/`](../common/).
 
 Transfer flow:
 
 1. Host allocates a GPU buffer.
 2. Host exports the GPU memory via the host-side BlueField PCI function.
-3. Host sends the request over COMCH/TCP, including the target file path, remote address, and export descriptor.
+3. Host sends the request over COMCH/TCP, including the target object key or file path, remote address, and export descriptor.
 4. DPU imports the remote mmap.
-5. DPU runs chunked DMA.
-6. For `push`, chunks are written to the DPU-local file.
-7. For `pull`, chunks are read from the DPU-local file into the staging buffer and then DMA'd to the host GPU.
+5. DPU runs chunked DMA into the staging buffer.
+6. For `push`, chunks are written to the selected storage backend.
+7. For `pull`, chunks are read from the selected storage backend into the staging buffer and then DMA'd to the host GPU.
 
 ## Repository Layout
 
@@ -48,7 +69,7 @@ Transfer flow:
 │   ├── storage_backend.h
 │   └── dma_transfer.h -> ../common/include/dma_transfer.h
 ├── src/
-│   ├── dpu_dma_copy.c
+│   ├── blue_cache_agent.c
 │   └── storage_backend.cpp
 └── scripts/
     ├── build_dpu.sh
@@ -71,13 +92,14 @@ Transfer flow:
 
 - BlueField DPU
 - DOCA DPU package
+- Installed NIXL (`blue-cache` uses NIXL storage backends on the DPU)
 - DPU-side DMA PCI function visible, e.g. `0000:03:00.0`
 
 ## Build
 
 ### Host standalone test tool
 
-The host test tool is in [`examples/standalone/`](../examples/standalone/):
+The standalone host test tool is in [`examples/standalone/`](../examples/standalone/):
 
 ```bash
 cd ../examples/standalone
@@ -88,10 +110,10 @@ chmod +x scripts/build_host.sh
 Output:
 
 ```bash
-examples/standalone/build-host/examples/standalone/gpu_dma_copy
+examples/standalone/build-host/examples/standalone/blue-cache-host
 ```
 
-### DPU agent
+### Build blue-cache
 
 ```bash
 chmod +x scripts/build_dpu.sh
@@ -101,32 +123,32 @@ chmod +x scripts/build_dpu.sh
 Output:
 
 ```bash
-build-dpu/dpu_dma_copy
+build-dpu/blue-cache
 ```
 
-Or build only the DPU agent from the project root:
+Or build `blue-cache` from the project root:
 
 ```bash
 cd /path/to/BlueCache
 mkdir -p build && cd build
 cmake .. -DBUILD_EXAMPLES=OFF -DDOCA_DIR=/opt/mellanox/doca
-make dpu_dma_copy
+make blue-cache
 ```
 
 ## Run
 
-### 1. Start the DPU service
+### 1. Start blue-cache
 
 COMCH mode (default):
 
 ```bash
-./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./build-dpu/blue-cache -p 0000:03:00.0 -m 256 -q 4
 ```
 
 TCP mode (fallback):
 
 ```bash
-./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4 -T
+./build-dpu/blue-cache -p 0000:03:00.0 -m 256 -q 4 -T
 ```
 
 DPU options:
@@ -136,24 +158,29 @@ DPU options:
 - `-c`: Single DMA chunk size in MiB (auto-selected by default)
 - `-q`: Concurrent DMA task count (default `4`)
 - `-r`: DPU-side representor PCI address (auto-selected by default, COMCH only)
-- `-S`: Comch service name (default `gpu_dpu_dma_copy`, COMCH only)
+- `-S`: Comch service name (default `blue-cache`, COMCH only)
+- `-P`: TCP port to listen on when using `-T` (default `18517`)
+- `-b`: Storage backend: `posix` (default), `xdfs`, or `xdfs_kv`
+- `-w`: Number of storage workers
+- `-s`: Storage chunk size in MiB
+- `-d`: Use `O_DIRECT` for POSIX storage I/O
 - `-T`: Use TCP control plane instead of COMCH
 
 On startup the service prints the available DMA device, staging buffer size, maximum task size, and the effective chunk size / queue depth.
 
-### 2. Host GPU → DPU file
+### 2. Host GPU → DPU object/file
 
 COMCH mode:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256
 ```
 
 TCP mode:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o push -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -s 256 -T <DPU_IP>
 ```
 
@@ -162,29 +189,33 @@ Host options:
 - `-o push/pull`: transfer direction
 - `-p`: host-side BlueField PCI address
 - `-g`: GPU ID
-- `-f`: target/source file path on the DPU
+- `-f`: target/source object key or file path on the DPU
 - `-s`: allocate a synthetic GPU buffer of the given size in MiB
 - `-i`: copy a local file into GPU memory before pushing
 - `-O`: write pulled GPU data to a local file
-- `-b`: fill pattern byte (default `0x5a`)
+- `-b`: fill pattern byte for synthetic GPU buffers (default `0x5a`)
 - `-S`: Comch service name (COMCH only)
 - `-T <DPU_IP>`: use TCP control plane and connect to this DPU IP
 
-### 3. DPU file → Host GPU
+### 3. DPU object/file → Host GPU
 
 COMCH mode:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -O /tmp/from_gpu.bin
 ```
 
 TCP mode:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o pull -p 0000:ba:00.0 -g 3 -f /tmp/on_dpu.bin -T <DPU_IP> -O /tmp/from_gpu.bin
 ```
+
+## LMCache Integration
+
+For production KV-cache offload with LMCache + vLLM, use the NIXL `BLUE_CACHE` backend on the host and run `blue-cache` on the DPU. See [`examples/lmcache/`](../examples/lmcache/) for the patch and configuration.
 
 ## Performance Notes
 
@@ -193,7 +224,7 @@ The DPU and host report different throughput numbers:
 - DPU prints DMA time and DMA bandwidth.
 - Host prints end-to-end time and end-to-end bandwidth.
 
-They usually differ because the host number includes control-message round trips, DPU file I/O, and staging-buffer chunk pipelining. The DPU `dma_bandwidth_gbps` is the closest to raw PCIe DMA bandwidth.
+They usually differ because the host number includes control-message round trips, DPU storage I/O, and staging-buffer chunk pipelining. The DPU `dma_bandwidth_gbps` is the closest to raw PCIe DMA bandwidth.
 
 ## Tuning
 
@@ -234,14 +265,14 @@ Increase `-m` before increasing chunk size or queue depth.
 
 ### Control plane: COMCH vs TCP
 
-The control plane only carries small messages: direction, file path, remote address, export descriptor, and status responses. Bulk data always uses DOCA DMA, not the control channel.
+The control plane only carries small messages: direction, object/file path, remote address, export descriptor, and status responses. Bulk data always uses DOCA DMA, not the control channel.
 
 - **COMCH mode**: uses DOCA Comch; does not require a routable DPU IP, but relies on correct net representor configuration on the DPU.
 - **TCP mode**: uses a plain TCP socket on port `18517`; requires the host to reach the DPU management IP. Use this when COMCH is unavailable.
 
 ### Staging buffer reuse
 
-Re-allocating and registering a large local buffer on the DPU for every transfer inflates end-to-end latency. The DPU agent registers one staging buffer at startup and reuses it.
+Re-allocating and registering a large local buffer on the DPU for every transfer inflates end-to-end latency. `blue-cache` registers one staging buffer at startup and reuses it.
 
 ### Alignment warnings
 
@@ -260,20 +291,20 @@ is usually a performance hint rather than a hard failure. The DPU staging buffer
 On the DPU:
 
 ```bash
-./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./build-dpu/blue-cache -p 0000:03:00.0 -m 256 -q 4
 ```
 
 On the host, push:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64
 ```
 
 On the host, pull:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -O /tmp/test.out
 ```
 
@@ -282,20 +313,20 @@ On the host, pull:
 On the DPU:
 
 ```bash
-./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4 -T
+./build-dpu/blue-cache -p 0000:03:00.0 -m 256 -q 4 -T
 ```
 
 On the host, push:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o push -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -s 64 -T 192.168.100.2
 ```
 
 On the host, pull:
 
 ```bash
-../examples/standalone/build-host/examples/standalone/gpu_dma_copy \
+../examples/standalone/build-host/examples/standalone/blue-cache-host \
     -o pull -p 0000:ba:00.0 -g 3 -f /tmp/test.bin -T 192.168.100.2 -O /tmp/test.out
 ```
 

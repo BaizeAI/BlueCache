@@ -3,18 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "doca_dma_proxy_backend.h"
+#include "blue_cache_backend.h"
 #include "backend/backend_plugin.h"
 
-using doca_dma_proxy_plugin_t = nixlBackendPluginCreator<nixlDocaDmaProxyEngine>;
+using blue_cache_plugin_t = nixlBackendPluginCreator<nixlBlueCacheEngine>;
 
-#ifdef STATIC_PLUGIN_DOCA_DMA_PROXY
+#ifdef STATIC_PLUGIN_BLUE_CACHE
 // Static plugin entry point
 nixlBackendPlugin*
-createStaticDocaDmaProxyPlugin() {
-    return doca_dma_proxy_plugin_t::create(NIXL_PLUGIN_API_VERSION,
-                                           "DOCA_DMA_PROXY",
-                                           DOCA_DMA_PROXY_PLUGIN_VERSION,
+createStaticBlueCachePlugin() {
+    return blue_cache_plugin_t::create(NIXL_PLUGIN_API_VERSION,
+                                           "BLUE_CACHE",
+                                           BLUE_CACHE_PLUGIN_VERSION,
                                            {},
                                            {VRAM_SEG, OBJ_SEG});
 }
@@ -22,9 +22,9 @@ createStaticDocaDmaProxyPlugin() {
 // Dynamic plugin entry points
 extern "C" NIXL_PLUGIN_EXPORT nixlBackendPlugin*
 nixl_plugin_init() {
-    return doca_dma_proxy_plugin_t::create(NIXL_PLUGIN_API_VERSION,
-                                           "DOCA_DMA_PROXY",
-                                           DOCA_DMA_PROXY_PLUGIN_VERSION,
+    return blue_cache_plugin_t::create(NIXL_PLUGIN_API_VERSION,
+                                           "BLUE_CACHE",
+                                           BLUE_CACHE_PLUGIN_VERSION,
                                            {},
                                            {VRAM_SEG, OBJ_SEG});
 }

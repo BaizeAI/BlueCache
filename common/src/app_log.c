@@ -14,14 +14,14 @@ static app_log_level_t app_log_level = APP_LOG_LEVEL_INFO;
 static void ensure_app_log_open(void)
 {
 	if (app_log_is_open == 0) {
-		openlog("doca-dma-proxy", LOG_PID | LOG_CONS, LOG_USER);
+		openlog("blue-cache", LOG_PID | LOG_CONS, LOG_USER);
 		app_log_is_open = 1;
 	}
 }
 
 static app_log_level_t log_level_from_env(void)
 {
-	const char *env = getenv("DOCA_DMA_PROXY_LOG_LEVEL");
+	const char *env = getenv("BLUE_CACHE_LOG_LEVEL");
 	if (env == NULL)
 		return APP_LOG_LEVEL_INFO;
 

@@ -21,7 +21,7 @@
     } while (0)
 
 int main(int argc, char **argv) {
-    std::string agent_name("doca_dma_proxy_example");
+    std::string agent_name("blue_cache_example");
     std::string host_pci = (argc > 1) ? argv[1] : "0000:ba:00.0";
     std::string dpu_path = (argc > 2) ? argv[2] : "/tmp/dpu_object.bin";
     int gpu_id = 0;
@@ -42,13 +42,13 @@ int main(int argc, char **argv) {
     params["ctrl_mode"] = "auto";
 
     nixlBackendH *backend = nullptr;
-    nixl_status_t status = agent.createBackend("DOCA_DMA_PROXY", params, backend);
+    nixl_status_t status = agent.createBackend("BLUE_CACHE", params, backend);
     if (status != NIXL_SUCCESS) {
-        std::cerr << "Failed to create DOCA_DMA_PROXY backend: "
+        std::cerr << "Failed to create BLUE_CACHE backend: "
                   << nixlEnumStrings::statusStr(status) << std::endl;
         return 1;
     }
-    std::cout << "[OK] Created DOCA_DMA_PROXY backend" << std::endl;
+    std::cout << "[OK] Created BLUE_CACHE backend" << std::endl;
 
     nixl_opt_args_t opt_args;
     opt_args.backends.push_back(backend);

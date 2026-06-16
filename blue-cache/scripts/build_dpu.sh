@@ -8,18 +8,18 @@ BUILD_DIR="${PROJECT_DIR}/build-dpu"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
-echo "=== Building DPU-side DMA server ==="
+echo "=== Building BlueCache DPU agent ==="
 
 cmake "$PROJECT_DIR" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CROSSCOMPILING=ON \
     -DDOCA_DIR="${DOCA_DIR:-/opt/mellanox/doca}"
 
-make -j"$(nproc)" dpu_dma_copy
+make -j"$(nproc)" blue-cache
 
 echo ""
 echo "Build complete:"
-echo "  ${BUILD_DIR}/dpu_dma_copy"
+echo "  ${BUILD_DIR}/blue-cache"
 echo ""
 echo "Run:"
-echo "  ./dpu_dma_copy -p <DPU_DMA_PCI> [-r rep_pci] [-m stage_mib] [-c chunk_mib] [-q queue_depth] [-S service]"
+echo "  ./blue-cache -p <DPU_DMA_PCI> [-r rep_pci] [-m stage_mib] [-c chunk_mib] [-q queue_depth] [-S service]"

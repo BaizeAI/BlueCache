@@ -21,7 +21,7 @@
 #include "app_log.h"
 #include "storage_backend.h"
 
-#define NIXL_LOCAL_AGENT_NAME "DPU_DMA_PROXY_STORAGE"
+#define NIXL_LOCAL_AGENT_NAME "BLUE_CACHE_STORAGE"
 #define XDFS_DEFAULT_TIMEOUT_MS "30000"
 #define XDFS_DEFAULT_POLICY_ID "1"
 

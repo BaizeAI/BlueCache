@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Start multiple dpu_dma_copy workers for parallel throughput verification.
+# Start multiple blue-cache workers for parallel throughput verification.
 # Each worker listens on a separate TCP port and auto-restarts on client disconnect.
 
 set -e
@@ -12,17 +12,17 @@ BASE_PORT="${BASE_PORT:-18518}"
 NUM_WORKERS="${NUM_WORKERS:-4}"
 STAGE_MIB="${STAGE_MIB:-64}"
 QUEUE_DEPTH="${QUEUE_DEPTH:-4}"
-# Auto-detect dpu_dma_copy binary location
+# Auto-detect blue-cache binary location
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -z "${DPU_DMA_COPY:-}" ] || [ ! -x "$DPU_DMA_COPY" ]; then
-    if [ -x "$SCRIPT_DIR/../build-dpu/dpu_dma_copy" ]; then
-        DPU_DMA_COPY="$SCRIPT_DIR/../build-dpu/dpu_dma_copy"
-    elif [ -x "$SCRIPT_DIR/dpu_dma_copy" ]; then
-        DPU_DMA_COPY="$SCRIPT_DIR/dpu_dma_copy"
-    elif [ -x "./dpu_dma_copy" ]; then
-        DPU_DMA_COPY="./dpu_dma_copy"
+    if [ -x "$SCRIPT_DIR/../build-dpu/blue-cache" ]; then
+        DPU_DMA_COPY="$SCRIPT_DIR/../build-dpu/blue-cache"
+    elif [ -x "$SCRIPT_DIR/blue-cache" ]; then
+        DPU_DMA_COPY="$SCRIPT_DIR/blue-cache"
+    elif [ -x "./blue-cache" ]; then
+        DPU_DMA_COPY="./blue-cache"
     else
-        echo "Error: dpu_dma_copy not found. Please set DPU_DMA_COPY env var or build first." >&2
+        echo "Error: blue-cache not found. Please set DPU_DMA_COPY env var or build first." >&2
         exit 1
     fi
 fi
@@ -69,10 +69,10 @@ cleanup() {
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     done
-    # Also kill any lingering dpu_dma_copy processes on our ports
+    # Also kill any lingering blue-cache processes on our ports
     for i in $(seq 0 $((NUM_WORKERS-1))); do
         PORT=$((BASE_PORT + i))
-        pkill -f "dpu_dma_copy.*-P $PORT" 2>/dev/null || true
+        pkill -f "blue-cache.*-P $PORT" 2>/dev/null || true
     done
     echo "Stopped."
     exit 0

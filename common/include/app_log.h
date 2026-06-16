@@ -3,7 +3,7 @@
 
 #include <syslog.h>
 
-#define DOCA_DMA_PROXY_VERSION "v0.7"
+#define BLUE_CACHE_VERSION "v0.7"
 
 #ifdef __cplusplus
 extern "C" {

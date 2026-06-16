@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_CTRL_CHANNEL_H
-#define NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_CTRL_CHANNEL_H
+#ifndef NIXL_SRC_PLUGINS_BLUE_CACHE_CTRL_CHANNEL_H
+#define NIXL_SRC_PLUGINS_BLUE_CACHE_CTRL_CHANNEL_H
 
 #include <stdint.h>
 
@@ -73,4 +73,4 @@ doca_error_t ctrl_channel_progress(struct ctrl_channel *ch);
 }
 #endif
 
-#endif // NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_CTRL_CHANNEL_H
+#endif // NIXL_SRC_PLUGINS_BLUE_CACHE_CTRL_CHANNEL_H

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DMA_TRANSFER_H
-#define NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DMA_TRANSFER_H
+#ifndef NIXL_SRC_PLUGINS_BLUE_CACHE_DMA_TRANSFER_H
+#define NIXL_SRC_PLUGINS_BLUE_CACHE_DMA_TRANSFER_H
 
 #include <stdint.h>
 
@@ -76,4 +76,4 @@ typedef struct {
 	double dma_bandwidth_gbps;
 } dma_transfer_response_t;
 
-#endif // NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DMA_TRANSFER_H
+#endif // NIXL_SRC_PLUGINS_BLUE_CACHE_DMA_TRANSFER_H

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_COMCH_CTRL_H
-#define NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_COMCH_CTRL_H
+#ifndef NIXL_SRC_PLUGINS_BLUE_CACHE_COMCH_CTRL_H
+#define NIXL_SRC_PLUGINS_BLUE_CACHE_COMCH_CTRL_H
 
 #include <stdint.h>
 
@@ -51,4 +51,4 @@ doca_error_t comch_ctrl_wait_for_message(struct comch_ctrl *ctrl,
 }
 #endif
 
-#endif // NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_COMCH_CTRL_H
+#endif // NIXL_SRC_PLUGINS_BLUE_CACHE_COMCH_CTRL_H

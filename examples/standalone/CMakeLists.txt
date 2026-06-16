@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Standalone host-side test tool for the DPU agent.
+# Standalone host-side test tool (blue-cache-host) for the DPU agent.
 #
 # This tool does NOT depend on NIXL. It directly uses DOCA Comch/TCP to drive
 # the DPU agent and is useful for validating the basic GPU<->DPU DMA path.
@@ -38,14 +38,14 @@ find_library(DOCA_COMCH_LIB doca_comch
     REQUIRED
 )
 
-add_executable(gpu_dma_copy src/gpu_dma_copy.cu)
-target_link_libraries(gpu_dma_copy
-    doca_dma_proxy_common
+add_executable(blue-cache-host src/blue_cache_host.cu)
+target_link_libraries(blue-cache-host
+    blue_cache_common
     CUDA::cudart
     ${DOCA_DMA_LIB}
     ${DOCA_COMMON_LIB}
     ${DOCA_COMCH_LIB}
 )
-target_compile_options(gpu_dma_copy PRIVATE
+target_compile_options(blue-cache-host PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler -Wall>
 )

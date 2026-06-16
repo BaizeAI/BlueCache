@@ -1,6 +1,6 @@
 # Python Example
 
-`nixl_doca_dma_proxy_example.py` demonstrates Host GPU ↔ DPU file transfer via the NIXL Python API using the `DOCA_DMA_PROXY` backend.
+`nixl_blue_cache_example.py` demonstrates Host GPU ↔ DPU file transfer via the NIXL Python API using the `BLUE_CACHE` backend.
 
 After building both the DPU Agent and the NIXL plugin, this script is the quickest way to verify that the whole pipeline works.
 
@@ -9,24 +9,24 @@ After building both the DPU Agent and the NIXL plugin, this script is the quicke
 - NIXL Python package installed (`pip install nixl[cu12]` or `nixl[cu13]`)
 - PyTorch with CUDA support
 - DOCA runtime on the host
-- DPU agent (`dpu_dma_copy`) running on the BlueField DPU
+- DPU agent (`blue-cache`) running on the BlueField DPU
 
 ## Environment Setup
 
-The NIXL Python bindings need to locate the `DOCA_DMA_PROXY` plugin shared library. Set the plugin directory before running the script:
+The NIXL Python bindings need to locate the `BLUE_CACHE` plugin shared library. Set the plugin directory before running the script:
 
 ```bash
 export NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/plugins
 ```
 
-If the plugin is installed elsewhere, point `NIXL_PLUGIN_DIR` to the directory containing `libplugin_DOCA_DMA_PROXY.so`.
+If the plugin is installed elsewhere, point `NIXL_PLUGIN_DIR` to the directory containing `libplugin_BLUE_CACHE.so`.
 
-## 1. Start the DPU Agent
+## 1. Start blue-cache
 
-On the BlueField DPU, start `dpu_dma_copy`. The example below uses TCP control mode (`-T`) and the POSIX storage backend (`-b posix`):
+On the BlueField DPU, start `blue-cache`. The example below uses TCP control mode (`-T`) and the POSIX storage backend (`-b posix`):
 
 ```bash
-./dpu-agent/dpu_dma_copy \
+./blue-cache/blue-cache \
     -p 0000:03:00.0 \
     -m 2048 \
     -q 64 \
@@ -53,7 +53,7 @@ Parameters:
 ```bash
 export NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/plugins
 
-python3 nixl_doca_dma_proxy_example.py \
+python3 nixl_blue_cache_example.py \
     -o push \
     -p 0000:ba:00.0 \
     -f /data/test_obj \
@@ -68,7 +68,7 @@ python3 nixl_doca_dma_proxy_example.py \
 ```bash
 export NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/plugins
 
-python3 nixl_doca_dma_proxy_example.py \
+python3 nixl_blue_cache_example.py \
     -o pull \
     -p 0000:ba:00.0 \
     -f /data/test_obj \
@@ -97,5 +97,5 @@ python3 nixl_doca_dma_proxy_example.py \
 ## Notes
 
 - The example registers GPU memory as `VRAM` and DPU-resident objects as `OBJ`.
-- Make sure the memory types match what the `DOCA_DMA_PROXY` plugin supports.
+- Make sure the memory types match what the `BLUE_CACHE` plugin supports.
 - If using COMCH mode, omit `-d` and `-m tcp`.

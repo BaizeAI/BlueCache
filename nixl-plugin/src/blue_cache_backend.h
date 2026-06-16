@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DOCA_DMA_PROXY_BACKEND_H
-#define NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DOCA_DMA_PROXY_BACKEND_H
+#ifndef NIXL_SRC_PLUGINS_BLUE_CACHE_BLUE_CACHE_BACKEND_H
+#define NIXL_SRC_PLUGINS_BLUE_CACHE_BLUE_CACHE_BACKEND_H
 
-#define DOCA_DMA_PROXY_PLUGIN_VERSION "0.7.0"
+#define BLUE_CACHE_PLUGIN_VERSION "0.7.0"
 
 #include <string>
 #include <thread>
@@ -29,7 +29,7 @@ struct ctrl_channel;
 struct doca_dev;
 struct doca_mmap;
 
-class nixlDocaDmaProxyMD : public nixlBackendMD {
+class nixlBlueCacheMD : public nixlBackendMD {
 public:
     struct doca_mmap* mmap;
     std::vector<uint8_t> exportDesc;
@@ -37,7 +37,7 @@ public:
     size_t len;
     int gpuId;
 
-    nixlDocaDmaProxyMD(struct doca_mmap *m,
+    nixlBlueCacheMD(struct doca_mmap *m,
                        const void *desc,
                        size_t descLen,
                        void *ptr,
@@ -52,18 +52,18 @@ public:
           gpuId(g) {}
 };
 
-class nixlDocaDmaProxyFileMD : public nixlBackendMD {
+class nixlBlueCacheFileMD : public nixlBackendMD {
 public:
     std::string path;
     size_t size;
 
-    nixlDocaDmaProxyFileMD(const std::string &p, size_t s)
+    nixlBlueCacheFileMD(const std::string &p, size_t s)
         : nixlBackendMD(false),
           path(p),
           size(s) {}
 };
 
-class nixlDocaDmaProxyReqH : public nixlBackendReqH {
+class nixlBlueCacheReqH : public nixlBackendReqH {
 public:
     enum State { PREPARED, IN_PROGRESS, COMPLETED, ERROR };
 
@@ -83,7 +83,7 @@ public:
     int errorCode;
     dma_transfer_response_t response;
 
-    nixlDocaDmaProxyReqH(const nixl_xfer_op_t &op, const std::string &host_pci)
+    nixlBlueCacheReqH(const nixl_xfer_op_t &op, const std::string &host_pci)
         : operation(op),
           hostPci(host_pci),
           state(PREPARED),
@@ -96,7 +96,7 @@ public:
         segments.push_back({raddr, xlen, path, desc});
     }
 
-    ~nixlDocaDmaProxyReqH() {
+    ~nixlBlueCacheReqH() {
         if (worker.joinable()) worker.join();
     }
 
@@ -104,10 +104,10 @@ public:
                          struct doca_dev* dev);
 };
 
-class nixlDocaDmaProxyEngine : public nixlBackendEngine {
+class nixlBlueCacheEngine : public nixlBackendEngine {
 public:
-    explicit nixlDocaDmaProxyEngine(const nixlBackendInitParams *init_params);
-    ~nixlDocaDmaProxyEngine();
+    explicit nixlBlueCacheEngine(const nixlBackendInitParams *init_params);
+    ~nixlBlueCacheEngine();
 
     bool supportsRemote() const override { return false; }
     bool supportsLocal() const override { return true; }

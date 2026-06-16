@@ -5,13 +5,13 @@ Thank you for your interest in BlueCache. This document describes how to build, 
 ## Repository Structure
 
 - `common/` — Shared host-DPU wire protocol (`dma_transfer.h`).
-- `nixl-plugin/` — NIXL `DOCA_DMA_PROXY` backend plugin source.
-- `dpu-agent/` — BlueField DPU proxy service.
+- `nixl-plugin/` — NIXL `BLUE_CACHE` backend plugin source.
+- `blue-cache/` — BlueField DPU proxy service.
 - `examples/` — Standalone C++ example and LMCache reference architecture.
 - `scripts/` — `patch_nixl.sh`, `build_all.sh`, and helpers.
 - `docs/` — Architecture and integration documentation.
 
-## Building the DPU Agent
+## Building blue-cache
 
 Requirements:
 
@@ -25,7 +25,7 @@ mkdir build && cd build
 export DOCA_DIR=/opt/mellanox/doca
 export NIXL_ROOT=/opt/nvidia/nvda_nixl
 cmake .. -DBUILD_EXAMPLES=OFF
-make -j$(nproc) dpu_dma_copy
+make -j$(nproc) blue-cache
 ```
 
 ## Patching NIXL with the Plugin
@@ -36,7 +36,7 @@ The plugin is designed to be injected into a NIXL source tree:
 ./scripts/patch_nixl.sh /path/to/nixl/source
 
 cd /path/to/nixl/source
-meson setup build -Denable_plugins=DOCA_DMA_PROXY
+meson setup build -Denable_plugins=BLUE_CACHE
 ninja -C build
 ```
 
@@ -59,11 +59,11 @@ cd examples/standalone
 ./scripts/build_host.sh
 
 # On DPU
-./build-dpu/dpu_dma_copy -p 0000:03:00.0 -m 256 -q 4
+./build-dpu/blue-cache -p 0000:03:00.0 -m 256 -q 4
 
 # On Host
-./build-host/gpu_dma_copy -o push -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -s 64
-./build-host/gpu_dma_copy -o pull -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -O /tmp/test.out
+./build-host/examples/standalone/blue-cache-host -o push -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -s 64
+./build-host/examples/standalone/blue-cache-host -o pull -p 0000:ba:00.0 -g 0 -f /tmp/test.bin -O /tmp/test.out
 ```
 
 ### NIXL C++ example
@@ -71,7 +71,7 @@ cd examples/standalone
 Build with `-DBUILD_EXAMPLES=ON` and run after the DPU agent is started:
 
 ```bash
-./build/examples/cpp/nixl_doca_dma_proxy_example 0000:ba:00.0 /tmp/dpu_object.bin
+./build/examples/cpp/nixl_blue_cache_example 0000:ba:00.0 /tmp/dpu_object.bin
 ```
 
 ## Upstreaming to NIXL
@@ -82,10 +82,10 @@ When the plugin is ready for upstream NIXL:
 2. Run `./scripts/patch_nixl.sh` against a clean NIXL checkout.
 3. Review the diff in the NIXL tree.
 4. Create a NIXL PR containing:
-   - Plugin source under `src/plugins/doca_dma_proxy/`
+   - Plugin source under `src/plugins/blue_cache/`
    - Build integration in `meson.build` and `src/plugins/meson.build`
    - Static plugin registration in `src/core/nixl_plugin_manager.cpp`
-   - Tests under `test/unit/plugins/doca_dma_proxy/` (when available)
+   - Tests under `test/unit/plugins/blue_cache/` (when available)
    - Documentation updates
 
 ## Code Style

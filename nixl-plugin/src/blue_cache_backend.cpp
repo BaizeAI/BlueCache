@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "doca_dma_proxy_backend.h"
+#include "blue_cache_backend.h"
 #include "common/nixl_log.h"
 #include <cuda_runtime.h>
 #include <doca_mmap.h>
@@ -28,7 +28,7 @@ extern "C" {
 }
 
 
-#define DEFAULT_SERVICE_NAME "gpu_dpu_dma_copy"
+#define DEFAULT_SERVICE_NAME "blue-cache"
 #define DEFAULT_TCP_PORT 18517
 
 
@@ -40,7 +40,7 @@ struct HostEndpointCandidate {
 
 static void cudaCheck(cudaError_t err, const char* file, int line) {
     if (err != cudaSuccess) {
-        NIXL_ERROR << "[DocaDmaProxy] CUDA error at " << file << ":" << line
+        NIXL_ERROR << "[BlueCache] CUDA error at " << file << ":" << line
                   << ": " << cudaGetErrorString(err);
         throw std::runtime_error("CUDA error");
     }
@@ -266,14 +266,14 @@ static HostEndpointCandidate selectBestHostEndpoint(
 
     std::string gpu_pci = getGpuPciAddr(gpu_id);
     if (gpu_pci.empty()) {
-        NIXL_DEBUG << "[DocaDmaProxy] Unable to resolve GPU " << gpu_id
+        NIXL_DEBUG << "[BlueCache] Unable to resolve GPU " << gpu_id
                   << " PCI bus id, falling back to first host_pci candidate";
         return candidates.front();
     }
 
     std::vector<std::string> gpu_ancestry = buildPciAncestry(gpu_pci);
     if (gpu_ancestry.empty()) {
-        NIXL_DEBUG << "[DocaDmaProxy] Unable to build GPU PCI ancestry for "
+        NIXL_DEBUG << "[BlueCache] Unable to build GPU PCI ancestry for "
                   << gpu_pci << ", falling back to first host_pci candidate";
         return candidates.front();
     }
@@ -285,14 +285,14 @@ static HostEndpointCandidate selectBestHostEndpoint(
         std::vector<std::string> candidate_ancestry =
             buildPciAncestry(candidate.pci_addr);
         if (candidate_ancestry.empty()) {
-            NIXL_DEBUG << "[DocaDmaProxy] host_pci candidate " << candidate.pci_addr
+            NIXL_DEBUG << "[BlueCache] host_pci candidate " << candidate.pci_addr
                       << " has no sysfs ancestry, skipping affinity scoring";
             continue;
         }
 
         int distance = computePciTreeDistance(gpu_ancestry, candidate_ancestry);
         size_t lca_depth = findCommonPrefixDepth(gpu_ancestry, candidate_ancestry);
-        NIXL_DEBUG << "[DocaDmaProxy] host_pci candidate " << candidate.pci_addr
+        NIXL_DEBUG << "[BlueCache] host_pci candidate " << candidate.pci_addr
                   << " tree_distance=" << distance
                   << " lca_depth=" << lca_depth
                   << " gpu_pci=" << gpu_pci;
@@ -309,7 +309,7 @@ static HostEndpointCandidate selectBestHostEndpoint(
     }
 
     if (!found_affinity_match) {
-        NIXL_DEBUG << "[DocaDmaProxy] No host_pci candidate had a usable PCIe tree "
+        NIXL_DEBUG << "[BlueCache] No host_pci candidate had a usable PCIe tree "
                   << "distance for gpu_pci=" << gpu_pci
                   << ", falling back to first candidate "
                   << candidates.front().pci_addr;
@@ -323,9 +323,9 @@ static HostEndpointCandidate selectBestHostEndpoint(
 // Request handle: background worker
 // ---------------------------------------------------------------------------
 void
-nixlDocaDmaProxyReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev * /*dev*/) {
+nixlBlueCacheReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev * /*dev*/) {
     state.store(IN_PROGRESS);
-    NIXL_DEBUG << "[DocaDmaProxy] [xfer] Worker thread started, op="
+    NIXL_DEBUG << "[BlueCache] [xfer] Worker thread started, op="
               << (operation == NIXL_WRITE ? "WRITE" : "READ")
               << " segments=" << segments.size();
 
@@ -345,7 +345,7 @@ nixlDocaDmaProxyReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev *
     }
     const size_t max_batch = std::min(static_cast<size_t>(DMA_BATCH_MAX_SEGMENTS), max_batch_from_msg);
 
-    NIXL_DEBUG << "[DocaDmaProxy] [xfer] Control channel max_msg_size=" << max_msg_size
+    NIXL_DEBUG << "[BlueCache] [xfer] Control channel max_msg_size=" << max_msg_size
               << " header_size=" << header_size << " seg_size=" << sizeof(dma_batch_segment_t)
               << " effective_max_batch=" << max_batch;
 
@@ -388,13 +388,13 @@ nixlDocaDmaProxyReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev *
 
         size_t send_size = offsetof(dma_batch_request_t, segments) + batch_size * sizeof(dma_batch_segment_t);
 
-        NIXL_DEBUG << "[DocaDmaProxy] [xfer] Sending batch request segments=["
+        NIXL_DEBUG << "[BlueCache] [xfer] Sending batch request segments=["
                   << seg_idx << "-" << (seg_idx + batch_size - 1)
                   << "] payload_size=" << send_size;
 
         doca_error_t send_ret = ctrl_channel_send(ch, &batch_req, static_cast<uint32_t>(send_size));
         if (send_ret != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] [xfer] ctrl_channel_send failed: "
+            NIXL_ERROR << "[BlueCache] [xfer] ctrl_channel_send failed: "
                       << doca_error_get_descr(send_ret);
             overall_success = false;
             break;
@@ -405,37 +405,37 @@ nixlDocaDmaProxyReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev *
         uint32_t msg_len = 0;
         doca_error_t recv_ret = ctrl_channel_wait_for_message(ch, &resp, sizeof(resp), &msg_len);
         if (recv_ret != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] [xfer] ctrl_channel_wait_for_message failed: "
+            NIXL_ERROR << "[BlueCache] [xfer] ctrl_channel_wait_for_message failed: "
                       << doca_error_get_descr(recv_ret);
             overall_success = false;
             break;
         }
         if (msg_len != sizeof(resp)) {
-            NIXL_ERROR << "[DocaDmaProxy] [xfer] Response size mismatch: got "
+            NIXL_ERROR << "[BlueCache] [xfer] Response size mismatch: got "
                       << msg_len << " expected " << sizeof(resp);
             overall_success = false;
             break;
         }
         if (resp.magic != DMA_TRANSFER_MAGIC || resp.version != DMA_TRANSFER_VERSION) {
-            NIXL_ERROR << "[DocaDmaProxy] [xfer] Response magic/version mismatch";
+            NIXL_ERROR << "[BlueCache] [xfer] Response magic/version mismatch";
             overall_success = false;
             break;
         }
         if (resp.status != 0) {
-            NIXL_ERROR << "[DocaDmaProxy] [xfer] Batch response error: status=" << resp.status
+            NIXL_ERROR << "[BlueCache] [xfer] Batch response error: status=" << resp.status
                       << " error_code=" << resp.error_code;
             overall_success = false;
             break;
         }
 
-        NIXL_DEBUG << "[DocaDmaProxy] [xfer] Batch completed, transferred=" << resp.transfer_size_bytes
+        NIXL_DEBUG << "[BlueCache] [xfer] Batch completed, transferred=" << resp.transfer_size_bytes
                   << " bytes, dma=" << resp.dma_seconds << "s, io=" << resp.io_seconds << "s";
 
         seg_idx += batch_size;
     }
 
     if (overall_success) {
-        NIXL_DEBUG << "[DocaDmaProxy] [xfer] Transfer completed successfully";
+        NIXL_DEBUG << "[BlueCache] [xfer] Transfer completed successfully";
         state.store(COMPLETED);
     } else {
         errorCode = -1;
@@ -446,7 +446,7 @@ nixlDocaDmaProxyReqH::executeTransfer(struct ctrl_channel *ch, struct doca_dev *
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
-nixlDocaDmaProxyEngine::nixlDocaDmaProxyEngine(const nixlBackendInitParams *init_params)
+nixlBlueCacheEngine::nixlBlueCacheEngine(const nixlBackendInitParams *init_params)
     : nixlBackendEngine(init_params),
       ch_(nullptr),
       dev_(nullptr) {
@@ -485,7 +485,7 @@ nixlDocaDmaProxyEngine::nixlDocaDmaProxyEngine(const nixlBackendInitParams *init
 
             HostEndpointCandidate selected_endpoint =
                 selectBestHostEndpoint(host_pci_candidates, gpuId_);
-            std::string endpoint_info = "[DocaDmaProxy] host_pci candidates=" + hostPci_
+            std::string endpoint_info = "[BlueCache] host_pci candidates=" + hostPci_
                 + " selected=" + selected_endpoint.pci_addr
                 + " for gpu_id=" + std::to_string(gpuId_);
             if (!selected_endpoint.dpu_host.empty()) {
@@ -511,11 +511,11 @@ nixlDocaDmaProxyEngine::nixlDocaDmaProxyEngine(const nixlBackendInitParams *init
         CUDA_CHECK(cudaSetDevice(gpuId_));
         cudaDeviceProp prop;
         CUDA_CHECK(cudaGetDeviceProperties(&prop, gpuId_));
-        NIXL_INFO << "[DocaDmaProxy] Plugin version: " << DOCA_DMA_PROXY_PLUGIN_VERSION;
-        NIXL_INFO << "[DocaDmaProxy] Backend build timestamp: " << __DATE__ << " " << __TIME__;
-        NIXL_INFO << "[DocaDmaProxy] Using GPU " << gpuId_ << ": " << prop.name;
+        NIXL_INFO << "[BlueCache] Plugin version: " << BLUE_CACHE_PLUGIN_VERSION;
+        NIXL_INFO << "[BlueCache] Backend build timestamp: " << __DATE__ << " " << __TIME__;
+        NIXL_INFO << "[BlueCache] Using GPU " << gpuId_ << ": " << prop.name;
     } catch (const std::exception& e) {
-        NIXL_ERROR << "[DocaDmaProxy] CUDA init failed: " << e.what();
+        NIXL_ERROR << "[BlueCache] CUDA init failed: " << e.what();
         initErr = true;
         return;
     }
@@ -523,73 +523,73 @@ nixlDocaDmaProxyEngine::nixlDocaDmaProxyEngine(const nixlBackendInitParams *init
     if (!hostPci_.empty()) {
         doca_error_t result = open_dma_device_by_pci(hostPci_.c_str(), &dev_);
         if (result != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] Failed to open DOCA device " << hostPci_
+            NIXL_ERROR << "[BlueCache] Failed to open DOCA device " << hostPci_
                       << ": " << doca_error_get_descr(result);
             initErr = true;
             return;
         }
     } else {
-        NIXL_WARN << "[DocaDmaProxy] Warning: 'host_pci' not provided. VRAM_SEG registration will fail.";
+        NIXL_WARN << "[BlueCache] Warning: 'host_pci' not provided. VRAM_SEG registration will fail.";
     }
 
     doca_error_t result = DOCA_ERROR_UNKNOWN;
 
     if (ctrl_mode == "tcp") {
         if (dpu_host.empty()) {
-            NIXL_ERROR << "[DocaDmaProxy] Error: ctrl_mode=tcp requires 'dpu_host'";
+            NIXL_ERROR << "[BlueCache] Error: ctrl_mode=tcp requires 'dpu_host'";
             initErr = true;
             return;
         }
         result = ctrl_channel_tcp_client_create(dpu_host.c_str(), port, &ch_);
         if (result != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] Failed to create TCP client: "
+            NIXL_ERROR << "[BlueCache] Failed to create TCP client: "
                       << doca_error_get_descr(result);
             initErr = true;
             return;
         }
-        NIXL_INFO << "[DocaDmaProxy] TCP client connected to " << dpu_host << ":" << port;
+        NIXL_INFO << "[BlueCache] TCP client connected to " << dpu_host << ":" << port;
 
     } else if (ctrl_mode == "comch") {
         if (hostPci_.empty()) {
-            NIXL_ERROR << "[DocaDmaProxy] Error: ctrl_mode=comch requires 'host_pci'";
+            NIXL_ERROR << "[BlueCache] Error: ctrl_mode=comch requires 'host_pci'";
             initErr = true;
             return;
         }
         result = ctrl_channel_comch_client_create(serviceName_.c_str(), hostPci_.c_str(), &ch_);
         if (result != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] Failed to create COMCH client: "
+            NIXL_ERROR << "[BlueCache] Failed to create COMCH client: "
                       << doca_error_get_descr(result);
             initErr = true;
             return;
         }
-        NIXL_INFO << "[DocaDmaProxy] COMCH client connected to service '"
+        NIXL_INFO << "[BlueCache] COMCH client connected to service '"
                   << serviceName_ << "'";
 
     } else {
         if (!hostPci_.empty()) {
             result = ctrl_channel_comch_client_create(serviceName_.c_str(), hostPci_.c_str(), &ch_);
             if (result == DOCA_SUCCESS) {
-                NIXL_INFO << "[DocaDmaProxy] COMCH client connected to service '"
+                NIXL_INFO << "[BlueCache] COMCH client connected to service '"
                           << serviceName_ << "'";
             } else {
-                NIXL_ERROR << "[DocaDmaProxy] COMCH client failed: "
+                NIXL_ERROR << "[BlueCache] COMCH client failed: "
                           << doca_error_get_descr(result);
             }
         }
 
         if (ch_ == nullptr && !dpu_host.empty()) {
-            NIXL_ERROR << "[DocaDmaProxy] Falling back to TCP ...";
+            NIXL_ERROR << "[BlueCache] Falling back to TCP ...";
             result = ctrl_channel_tcp_client_create(dpu_host.c_str(), port, &ch_);
             if (result == DOCA_SUCCESS) {
-                NIXL_INFO << "[DocaDmaProxy] TCP client connected to " << dpu_host << ":" << port;
+                NIXL_INFO << "[BlueCache] TCP client connected to " << dpu_host << ":" << port;
             } else {
-                NIXL_ERROR << "[DocaDmaProxy] TCP fallback also failed: "
+                NIXL_ERROR << "[BlueCache] TCP fallback also failed: "
                           << doca_error_get_descr(result);
             }
         }
 
         if (ch_ == nullptr) {
-            NIXL_ERROR << "[DocaDmaProxy] Error: neither COMCH nor TCP could be established. "
+            NIXL_ERROR << "[BlueCache] Error: neither COMCH nor TCP could be established. "
                       << "Provide 'host_pci' for COMCH or 'dpu_host' (and optionally 'port') for TCP.";
             initErr = true;
             return;
@@ -598,26 +598,26 @@ nixlDocaDmaProxyEngine::nixlDocaDmaProxyEngine(const nixlBackendInitParams *init
 
     result = ctrl_channel_wait_for_connection(ch_);
     if (result != DOCA_SUCCESS) {
-        NIXL_ERROR << "[DocaDmaProxy] wait_for_connection failed: "
+        NIXL_ERROR << "[BlueCache] wait_for_connection failed: "
                   << doca_error_get_descr(result);
         initErr = true;
         return;
     }
-    NIXL_INFO << "[DocaDmaProxy] Control channel ready";
+    NIXL_INFO << "[BlueCache] Control channel ready";
 }
 
-nixlDocaDmaProxyEngine::~nixlDocaDmaProxyEngine() {
+nixlBlueCacheEngine::~nixlBlueCacheEngine() {
     if (ch_) ctrl_channel_destroy(ch_);
     if (dev_) doca_dev_close(dev_);
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
+nixlBlueCacheEngine::registerMem(const nixlBlobDesc &mem,
                                     const nixl_mem_t &nixl_mem,
                                     nixlBackendMD *&out) {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    NIXL_DEBUG << "[DocaDmaProxy] [" << DOCA_DMA_PROXY_PLUGIN_VERSION << "] registerMem called for mem type="
+    NIXL_DEBUG << "[BlueCache] [" << BLUE_CACHE_PLUGIN_VERSION << "] registerMem called for mem type="
               << static_cast<int>(nixl_mem)
               << " addr=" << mem.addr << " len=" << mem.len
               << " metaInfo=" << mem.metaInfo
@@ -625,11 +625,11 @@ nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
 
     if (nixl_mem == VRAM_SEG) {
         if (mem.len == 0) {
-            NIXL_ERROR << "[DocaDmaProxy] registerMem failed: len == 0";
+            NIXL_ERROR << "[BlueCache] registerMem failed: len == 0";
             return NIXL_ERR_INVALID_PARAM;
         }
         if (!dev_) {
-            NIXL_ERROR << "[DocaDmaProxy] Cannot register VRAM without DOCA device. "
+            NIXL_ERROR << "[BlueCache] Cannot register VRAM without DOCA device. "
                       << "Provide 'host_pci' in backend params.";
             return NIXL_ERR_BACKEND;
         }
@@ -642,25 +642,25 @@ nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
         uint32_t permissions = DOCA_ACCESS_FLAG_PCI_READ_WRITE;
 
         doca_error_t result = doca_mmap_create(&mmap);
-        NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_create => " << doca_error_get_descr(result);
+        NIXL_DEBUG << "[BlueCache] doca_mmap_create => " << doca_error_get_descr(result);
         if (result == DOCA_SUCCESS) {
             result = doca_mmap_add_dev(mmap, dev_);
-            NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_add_dev => " << doca_error_get_descr(result);
+            NIXL_DEBUG << "[BlueCache] doca_mmap_add_dev => " << doca_error_get_descr(result);
         }
         if (result == DOCA_SUCCESS) {
             result = doca_mmap_set_memrange(mmap, gpuPtr, mem.len);
-            NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_set_memrange(ptr=" << gpuPtr << ", len=" << mem.len << ") => " << doca_error_get_descr(result);
+            NIXL_DEBUG << "[BlueCache] doca_mmap_set_memrange(ptr=" << gpuPtr << ", len=" << mem.len << ") => " << doca_error_get_descr(result);
         }
         if (result == DOCA_SUCCESS) {
             result = doca_mmap_set_permissions(mmap, permissions);
-            NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_set_permissions(READ_WRITE) => " << doca_error_get_descr(result);
+            NIXL_DEBUG << "[BlueCache] doca_mmap_set_permissions(READ_WRITE) => " << doca_error_get_descr(result);
         }
         if (result == DOCA_SUCCESS) {
             result = doca_mmap_start(mmap);
-            NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_start(READ_WRITE) => " << doca_error_get_descr(result);
+            NIXL_DEBUG << "[BlueCache] doca_mmap_start(READ_WRITE) => " << doca_error_get_descr(result);
         }
         if (result != DOCA_SUCCESS && mmap) {
-            NIXL_DEBUG << "[DocaDmaProxy] READ_WRITE failed, trying READ_ONLY fallback...";
+            NIXL_DEBUG << "[BlueCache] READ_WRITE failed, trying READ_ONLY fallback...";
             doca_mmap_destroy(mmap);
             mmap = nullptr;
             result = doca_mmap_create(&mmap);
@@ -669,31 +669,31 @@ nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
             if (result == DOCA_SUCCESS) {
                 permissions = DOCA_ACCESS_FLAG_PCI_READ_ONLY;
                 result = doca_mmap_set_permissions(mmap, permissions);
-                NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_set_permissions(READ_ONLY) => " << doca_error_get_descr(result);
+                NIXL_DEBUG << "[BlueCache] doca_mmap_set_permissions(READ_ONLY) => " << doca_error_get_descr(result);
             }
             if (result == DOCA_SUCCESS) {
                 result = doca_mmap_start(mmap);
-                NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_start(READ_ONLY) => " << doca_error_get_descr(result);
+                NIXL_DEBUG << "[BlueCache] doca_mmap_start(READ_ONLY) => " << doca_error_get_descr(result);
             }
         }
         if (result == DOCA_SUCCESS) {
             result = doca_mmap_export_pci(mmap, dev_, &desc, &desc_len);
-            NIXL_DEBUG << "[DocaDmaProxy] doca_mmap_export_pci => " << doca_error_get_descr(result) << ", desc_len=" << desc_len;
+            NIXL_DEBUG << "[BlueCache] doca_mmap_export_pci => " << doca_error_get_descr(result) << ", desc_len=" << desc_len;
         }
 
         if (result != DOCA_SUCCESS) {
-            NIXL_ERROR << "[DocaDmaProxy] registerMem DOCA pipeline failed, final error: " << doca_error_get_descr(result);
+            NIXL_ERROR << "[BlueCache] registerMem DOCA pipeline failed, final error: " << doca_error_get_descr(result);
             if (mmap) doca_mmap_destroy(mmap);
             return NIXL_ERR_BACKEND;
         }
         if (desc_len > DMA_EXPORT_DESC_MAX) {
-            NIXL_ERROR << "[DocaDmaProxy] desc_len " << desc_len << " exceeds max " << DMA_EXPORT_DESC_MAX;
+            NIXL_ERROR << "[BlueCache] desc_len " << desc_len << " exceeds max " << DMA_EXPORT_DESC_MAX;
             doca_mmap_destroy(mmap);
             return NIXL_ERR_BACKEND;
         }
 
-        NIXL_INFO << "[DocaDmaProxy] [" << DOCA_DMA_PROXY_PLUGIN_VERSION << "] registerMem VRAM success, gpuId=" << gpuId << " desc_len=" << desc_len;
-        out = new nixlDocaDmaProxyMD(mmap, desc, desc_len, gpuPtr, mem.len, gpuId);
+        NIXL_INFO << "[BlueCache] [" << BLUE_CACHE_PLUGIN_VERSION << "] registerMem VRAM success, gpuId=" << gpuId << " desc_len=" << desc_len;
+        out = new nixlBlueCacheMD(mmap, desc, desc_len, gpuPtr, mem.len, gpuId);
         return NIXL_SUCCESS;
     }
 
@@ -713,7 +713,7 @@ nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
         if (nixl_mem == OBJ_SEG && !key.empty()) {
             knownKeys_.insert(key);
         }
-        out = new nixlDocaDmaProxyFileMD(key, size);
+        out = new nixlBlueCacheFileMD(key, size);
         return NIXL_SUCCESS;
     }
 
@@ -721,16 +721,16 @@ nixlDocaDmaProxyEngine::registerMem(const nixlBlobDesc &mem,
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::deregisterMem(nixlBackendMD *meta) {
+nixlBlueCacheEngine::deregisterMem(nixlBackendMD *meta) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!meta) return NIXL_ERR_INVALID_PARAM;
 
-    nixlDocaDmaProxyMD *md = dynamic_cast<nixlDocaDmaProxyMD *>(meta);
+    nixlBlueCacheMD *md = dynamic_cast<nixlBlueCacheMD *>(meta);
     if (md && md->mmap) {
         NIXL_DEBUG << "[Doca-DEREG] VRAM md=" << meta;
         doca_mmap_destroy(md->mmap);
     } else {
-        nixlDocaDmaProxyFileMD *file_md = dynamic_cast<nixlDocaDmaProxyFileMD *>(meta);
+        nixlBlueCacheFileMD *file_md = dynamic_cast<nixlBlueCacheFileMD *>(meta);
         if (file_md) {
             NIXL_DEBUG << "[Doca-DEREG] FILE/OBJ md=" << meta
                       << " path=[" << file_md->path << "]"
@@ -744,26 +744,26 @@ nixlDocaDmaProxyEngine::deregisterMem(nixlBackendMD *meta) {
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::connect(const std::string & /*remote_agent*/) {
+nixlBlueCacheEngine::connect(const std::string & /*remote_agent*/) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!ch_) return NIXL_ERR_BACKEND;
     return NIXL_SUCCESS;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::disconnect(const std::string & /*remote_agent*/) {
+nixlBlueCacheEngine::disconnect(const std::string & /*remote_agent*/) {
     return NIXL_SUCCESS;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::getPublicData(const nixlBackendMD *meta, std::string &str) const {
-    const nixlDocaDmaProxyMD *md = dynamic_cast<const nixlDocaDmaProxyMD *>(meta);
+nixlBlueCacheEngine::getPublicData(const nixlBackendMD *meta, std::string &str) const {
+    const nixlBlueCacheMD *md = dynamic_cast<const nixlBlueCacheMD *>(meta);
     if (md) {
         str.assign(reinterpret_cast<const char*>(md->exportDesc.data()),
                    md->exportDesc.size());
         return NIXL_SUCCESS;
     }
-    const nixlDocaDmaProxyFileMD *file_md = dynamic_cast<const nixlDocaDmaProxyFileMD *>(meta);
+    const nixlBlueCacheFileMD *file_md = dynamic_cast<const nixlBlueCacheFileMD *>(meta);
     if (file_md) {
         str.clear();
         return NIXL_SUCCESS;
@@ -772,19 +772,19 @@ nixlDocaDmaProxyEngine::getPublicData(const nixlBackendMD *meta, std::string &st
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::getConnInfo(std::string &str) const {
+nixlBlueCacheEngine::getConnInfo(std::string &str) const {
     str = serviceName_;
     return NIXL_SUCCESS;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::loadRemoteConnInfo(const std::string & /*remote_agent*/,
+nixlBlueCacheEngine::loadRemoteConnInfo(const std::string & /*remote_agent*/,
                                            const std::string & /*remote_conn_info*/) {
     return NIXL_SUCCESS;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
+nixlBlueCacheEngine::prepXfer(const nixl_xfer_op_t &operation,
                                  const nixl_meta_dlist_t &local,
                                  const nixl_meta_dlist_t &remote,
                                  const std::string & /*remote_agent*/,
@@ -792,20 +792,20 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
                                  const nixl_opt_b_args_t * /*opt_args*/) const {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    NIXL_DEBUG << "[DocaDmaProxy] prepXfer op=" << operation
+    NIXL_DEBUG << "[BlueCache] prepXfer op=" << operation
               << " local.count=" << local.descCount()
               << " remote.count=" << remote.descCount();
 
     if (operation != NIXL_READ && operation != NIXL_WRITE) {
-        NIXL_ERROR << "[DocaDmaProxy] prepXfer failed: invalid operation";
+        NIXL_ERROR << "[BlueCache] prepXfer failed: invalid operation";
         return NIXL_ERR_INVALID_PARAM;
     }
     if (local.descCount() == 0 || remote.descCount() == 0) {
-        NIXL_ERROR << "[DocaDmaProxy] prepXfer failed: empty descriptor list";
+        NIXL_ERROR << "[BlueCache] prepXfer failed: empty descriptor list";
         return NIXL_ERR_INVALID_PARAM;
     }
     if (local.descCount() != remote.descCount()) {
-        NIXL_ERROR << "[DocaDmaProxy] prepXfer failed: local and remote descriptor counts mismatch";
+        NIXL_ERROR << "[BlueCache] prepXfer failed: local and remote descriptor counts mismatch";
         return NIXL_ERR_INVALID_PARAM;
     }
 
@@ -813,26 +813,26 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
     nixl_mem_t remote_type = remote.getType();
 
     if (local_type != VRAM_SEG || remote_type != OBJ_SEG) {
-        NIXL_ERROR << "[DocaDmaProxy] Transfer requires VRAM_SEG <-> OBJ_SEG";
+        NIXL_ERROR << "[BlueCache] Transfer requires VRAM_SEG <-> OBJ_SEG";
         return NIXL_ERR_INVALID_PARAM;
     }
 
-    auto req = new nixlDocaDmaProxyReqH(operation, hostPci_);
+    auto req = new nixlBlueCacheReqH(operation, hostPci_);
 
     auto local_it = local.begin();
     auto remote_it = remote.begin();
     size_t seg_idx = 0;
     for (; local_it != local.end() && remote_it != remote.end();
          ++local_it, ++remote_it, ++seg_idx) {
-        nixlDocaDmaProxyMD *md = static_cast<nixlDocaDmaProxyMD *>(local_it->metadataP);
+        nixlBlueCacheMD *md = static_cast<nixlBlueCacheMD *>(local_it->metadataP);
         if (!md) {
-            NIXL_ERROR << "[DocaDmaProxy] Invalid local VRAM metadata at segment " << seg_idx;
+            NIXL_ERROR << "[BlueCache] Invalid local VRAM metadata at segment " << seg_idx;
             delete req;
             return NIXL_ERR_INVALID_PARAM;
         }
 
         uint64_t remoteAddr = local_it->addr;
-        NIXL_DEBUG << "[DocaDmaProxy] [prepXfer] segment[" << seg_idx << "] local_addr=0x"
+        NIXL_DEBUG << "[BlueCache] [prepXfer] segment[" << seg_idx << "] local_addr=0x"
                   << std::hex << local_it->addr << std::dec
                   << " local_len=" << local_it->len
                   << " remoteAddr=0x" << std::hex << remoteAddr << std::dec
@@ -841,10 +841,10 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
                   << " remote.addr=" << remote_it->addr
                   << " remote.len=" << remote_it->len
                   << " remote.devId=" << remote_it->devId;
-        nixlDocaDmaProxyFileMD *file_md =
-            static_cast<nixlDocaDmaProxyFileMD *>(remote_it->metadataP);
+        nixlBlueCacheFileMD *file_md =
+            static_cast<nixlBlueCacheFileMD *>(remote_it->metadataP);
         if (!file_md) {
-            NIXL_ERROR << "[DocaDmaProxy] Invalid remote FILE/OBJ metadata";
+            NIXL_ERROR << "[BlueCache] Invalid remote FILE/OBJ metadata";
             delete req;
             return NIXL_ERR_INVALID_PARAM;
         }
@@ -854,7 +854,7 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
 
         std::string dpuPath = file_md->path;
         if (dpuPath.empty()) {
-            NIXL_ERROR << "[DocaDmaProxy] DPU file path is empty";
+            NIXL_ERROR << "[BlueCache] DPU file path is empty";
             delete req;
             return NIXL_ERR_INVALID_PARAM;
         }
@@ -868,14 +868,14 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
 
         if (operation == NIXL_WRITE) {
             if (xferLen == 0) {
-                NIXL_ERROR << "[DocaDmaProxy] WRITE requires non-zero transfer length";
+                NIXL_ERROR << "[BlueCache] WRITE requires non-zero transfer length";
                 delete req;
                 return NIXL_ERR_INVALID_PARAM;
             }
             uint64_t end_addr = remoteAddr + xferLen;
             uint64_t gpu_end = reinterpret_cast<uint64_t>(md->gpuPtr) + md->len;
             if (end_addr > gpu_end) {
-                NIXL_ERROR << "[DocaDmaProxy] WRITE exceeds GPU buffer bounds: "
+                NIXL_ERROR << "[BlueCache] WRITE exceeds GPU buffer bounds: "
                           << "end_addr=" << end_addr
                           << " gpu_end=" << gpu_end
                           << " gpuPtr=" << md->gpuPtr
@@ -889,13 +889,13 @@ nixlDocaDmaProxyEngine::prepXfer(const nixl_xfer_op_t &operation,
         req->addSegment(remoteAddr, xferLen, dpuPath, md->exportDesc);
     }
 
-    NIXL_DEBUG << "[DocaDmaProxy] Prepared batch transfer with " << req->segments.size() << " segments";
+    NIXL_DEBUG << "[BlueCache] Prepared batch transfer with " << req->segments.size() << " segments";
     handle = req;
     return NIXL_SUCCESS;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::postXfer(const nixl_xfer_op_t & /*operation*/,
+nixlBlueCacheEngine::postXfer(const nixl_xfer_op_t & /*operation*/,
                                  const nixl_meta_dlist_t & /*local*/,
                                  const nixl_meta_dlist_t & /*remote*/,
                                  const std::string & /*remote_agent*/,
@@ -903,36 +903,36 @@ nixlDocaDmaProxyEngine::postXfer(const nixl_xfer_op_t & /*operation*/,
                                  const nixl_opt_b_args_t * /*opt_args*/) const {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    NIXL_DEBUG << "[DocaDmaProxy] postXfer handle=" << handle;
+    NIXL_DEBUG << "[BlueCache] postXfer handle=" << handle;
 
     if (!handle) return NIXL_ERR_INVALID_PARAM;
 
-    nixlDocaDmaProxyReqH *req = static_cast<nixlDocaDmaProxyReqH *>(handle);
-    if (req->state != nixlDocaDmaProxyReqH::PREPARED) {
+    nixlBlueCacheReqH *req = static_cast<nixlBlueCacheReqH *>(handle);
+    if (req->state != nixlBlueCacheReqH::PREPARED) {
         return NIXL_ERR_REPOST_ACTIVE;
     }
 
     if (!ch_) return NIXL_ERR_BACKEND;
 
-    req->worker = std::thread(&nixlDocaDmaProxyReqH::executeTransfer, req, ch_, dev_);
+    req->worker = std::thread(&nixlBlueCacheReqH::executeTransfer, req, ch_, dev_);
 
     return NIXL_IN_PROG;
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::checkXfer(nixlBackendReqH *handle) const {
+nixlBlueCacheEngine::checkXfer(nixlBackendReqH *handle) const {
     if (!handle) return NIXL_ERR_INVALID_PARAM;
 
-    nixlDocaDmaProxyReqH *req = static_cast<nixlDocaDmaProxyReqH *>(handle);
-    nixlDocaDmaProxyReqH::State s = req->state.load();
+    nixlBlueCacheReqH *req = static_cast<nixlBlueCacheReqH *>(handle);
+    nixlBlueCacheReqH::State s = req->state.load();
 
-    if (s == nixlDocaDmaProxyReqH::COMPLETED) {
+    if (s == nixlBlueCacheReqH::COMPLETED) {
         if (req->worker.joinable()) req->worker.join();
         return NIXL_SUCCESS;
-    } else if (s == nixlDocaDmaProxyReqH::ERROR) {
+    } else if (s == nixlBlueCacheReqH::ERROR) {
         if (req->worker.joinable()) req->worker.join();
         return NIXL_ERR_BACKEND;
-    } else if (s == nixlDocaDmaProxyReqH::IN_PROGRESS) {
+    } else if (s == nixlBlueCacheReqH::IN_PROGRESS) {
         return NIXL_IN_PROG;
     }
 
@@ -940,7 +940,7 @@ nixlDocaDmaProxyEngine::checkXfer(nixlBackendReqH *handle) const {
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::queryMem(const nixl_reg_dlist_t &descs,
+nixlBlueCacheEngine::queryMem(const nixl_reg_dlist_t &descs,
                                  std::vector<nixl_query_resp_t> &resp) const {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = descs.begin(); it != descs.end(); ++it) {
@@ -951,10 +951,10 @@ nixlDocaDmaProxyEngine::queryMem(const nixl_reg_dlist_t &descs,
 }
 
 nixl_status_t
-nixlDocaDmaProxyEngine::releaseReqH(nixlBackendReqH *handle) const {
+nixlBlueCacheEngine::releaseReqH(nixlBackendReqH *handle) const {
     if (!handle) return NIXL_SUCCESS;
 
-    nixlDocaDmaProxyReqH *req = static_cast<nixlDocaDmaProxyReqH *>(handle);
+    nixlBlueCacheReqH *req = static_cast<nixlBlueCacheReqH *>(handle);
     if (req->worker.joinable()) req->worker.join();
     delete req;
     return NIXL_SUCCESS;

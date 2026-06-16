@@ -4,19 +4,19 @@
 
 BlueCache enables high-throughput, CPU-bypass data movement between **Host GPU memory** and **BlueField DPU memory/storage**. It is implemented as two companion components:
 
-1. **NIXL backend plugin (`DOCA_DMA_PROXY`)** — runs on the host, inside a NIXL application.
-2. **DPU agent (`dpu_dma_copy`)** — runs on the BlueField DPU ARM cores.
+1. **NIXL backend plugin (`BLUE_CACHE`)** — runs on the host, inside a NIXL application.
+2. **DPU agent (`blue-cache`)** — runs on the BlueField DPU ARM cores.
 
 ```text
 Host                                              DPU
 ┌─────────────────────────────┐                  ┌─────────────────────────────┐
-│  Application (LMCache etc.) │                  │  dpu_dma_copy agent         │
+│  Application (LMCache etc.) │                  │  blue-cache agent           │
 │         │                   │                  │  ┌─────────────────────┐    │
 │         ▼                   │   DOCA Comch     │  │ DOCA DMA engine     │    │
 │  ┌─────────────┐            │   or TCP         │  │  ┌───────────────┐  │    │
 │  │ NIXL agent  │            │◄────────────────►│  │  │ staging buffer │  │    │
-│  │ + DOCA_DMA_ │            │   control        │  │  └───────┬───────┘  │    │
-│  │   PROXY     │            │   messages       │  │          │          │    │
+│  │ + BLUE_     │            │   control        │  │  └───────┬───────┘  │    │
+│  │   CACHE     │            │   messages       │  │          │          │    │
 │  └──────┬──────┘            │                  │  │          ▼          │    │
 │         │                   │                  │  │  ┌───────────────┐  │    │
 │         ▼ VRAM_SEG          │                  │  │  │ NIXL storage  │  │    │
@@ -67,9 +67,9 @@ For a **read** (`NIXL_READ`, DPU storage → GPU):
 2. Host plugin exports a writable GPU mmap and sends `DMA_REQ_BATCH_PULL`.
 3. DPU agent uses a pipelined reader/DMA worker to overlap storage reads with DMA back to GPU.
 
-## DPU Agent Internals
+## blue-cache Internals
 
-The DPU agent (`dpu-agent/src/dpu_dma_copy.c`) maintains:
+The DPU agent (`blue-cache/src/blue_cache_agent.c`) maintains:
 
 - A single DOCA DMA device/context/progress engine.
 - A reusable staging buffer registered once at startup.
@@ -81,7 +81,7 @@ The DPU agent (`dpu-agent/src/dpu_dma_copy.c`) maintains:
 
 ## Host Plugin Internals
 
-The host plugin (`nixl-plugin/src/doca_dma_proxy_backend.cpp`) implements the NIXL backend engine interface:
+The host plugin (`nixl-plugin/src/blue_cache_backend.cpp`) implements the NIXL backend engine interface:
 
 - `registerMem` / `deregisterMem` — manage DOCA mmaps for GPU buffers and object descriptors.
 - `prepXfer` / `postXfer` — validate descriptor pairs and spawn a worker thread that sends batched control requests.

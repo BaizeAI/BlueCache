@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#ifndef NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DOCA_DEVICE_UTILS_H
-#define NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DOCA_DEVICE_UTILS_H
+#ifndef NIXL_SRC_PLUGINS_BLUE_CACHE_DOCA_DEVICE_UTILS_H
+#define NIXL_SRC_PLUGINS_BLUE_CACHE_DOCA_DEVICE_UTILS_H
 
 #include <stdbool.h>
 
@@ -29,4 +29,4 @@ doca_error_t open_dev_rep_by_pci(struct doca_dev *local,
 }
 #endif
 
-#endif // NIXL_SRC_PLUGINS_DOCA_DMA_PROXY_DOCA_DEVICE_UTILS_H
+#endif // NIXL_SRC_PLUGINS_BLUE_CACHE_DOCA_DEVICE_UTILS_H
